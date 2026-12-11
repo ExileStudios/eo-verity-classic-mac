@@ -1,0 +1,11 @@
+# Build output, and disk images: releases carry them, the repository does not.
+build*/
+*.dsk
+*.bin
+*.hqx
+*.zip
+*.img
+*.iso
+*.ROM
+*.rom
+__pycache__/

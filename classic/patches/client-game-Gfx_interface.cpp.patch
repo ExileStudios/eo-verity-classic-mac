@@ -1,0 +1,18 @@
+--- a/client/game/Gfx_interface.cpp
++++ b/client/game/Gfx_interface.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "Gfx_interface.h"
+ #include "Tmainform.h"
++#include <classic/OpaqueSurfaces.h> // classic
+ #include "Gfx_icon.h"
+ #include "Ctrl_game.h"
+ #include "Ctrl_interface.h"
+@@ -66,6 +67,7 @@
+     surface_desc->Width = 640;
+     surface_desc->Height = 480;
+     hud_background->GetSurfaceDesc(surface_desc);
++    classic::MarkOpaqueOnly(hud_background); // classic: only ever copied plainly (no colour key): one plane
+     hud_background->Create(surface_desc, MainForm->Dx_Draw1);
+     surface_desc->Width = 86;
+     surface_desc->Height = 18;

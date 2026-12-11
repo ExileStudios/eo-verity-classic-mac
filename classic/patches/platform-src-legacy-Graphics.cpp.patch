@@ -1,0 +1,50 @@
+--- a/platform/src/legacy/Graphics.cpp
++++ b/platform/src/legacy/Graphics.cpp
+@@ -8,6 +8,8 @@
+ #include <verity/gfx/Shapes.h>
+ #include <verity/res/Dib.h>
+ #include <verity/text/FontLibrary.h>
++#include <classic/MonoBitmap.h> // classic
++#include <classic/MonoText.h>   // classic
+ 
+ #include <algorithm>
+ #include <cmath>
+@@ -152,7 +154,8 @@
+     if (Brush->Style == bsSolid)
+         for (int row = 0; row < height; ++row)
+             FillSpan(*buffer, x, x + width, y + row, ToRgb(Brush->Color));
+-    const ColorRef ink = ToRgb(Font->Color);
++    // classic: on a 1-bit surface, text that would not show is drawn in the other colour (classic/MonoText.h).
++    const ColorRef ink = classic::ContrastInk(*buffer, x, y, width, height, ToRgb(Font->Color));
+     int pen = x;
+     for (const char c : bytes) {
+         const verity::text::Glyph& glyph = face->Get(static_cast<unsigned char>(c));
+@@ -347,6 +350,12 @@
+     std::vector<std::uint8_t> fetched;
+     if (module && resource_id >= 0 && resource_id <= 0xFFFF)
+         data = module->FindBitmap(static_cast<std::uint16_t>(resource_id), fetched);
++    // classic: the bitmap kept as 1-bit planes, an eighth of its 16-bit size (classic/mac/shim/classic/MonoBitmap.h).
++    if (auto mono = classic::MonoBitmap(data)) {
++        pixels_ = std::move(mono);
++        handle_.reset();
++        return;
++    }
+     verity::res::DibImage image;
+     if (data.empty() || verity::res::ParsePackedDib(data, image) != verity::res::DibError::None)
+         throw EResNotFound("Resource " + IntToStr(resource_id) + " not found");
+@@ -371,6 +380,15 @@
+     const verity::gfx::Rect area = verity::gfx::Intersect(
+         verity::gfx::Rect{x, y, x + pixels_->width(), y + pixels_->height()}, verity::gfx::Bounds(*dest));
+     const bool same = dest->format() == pixels_->format();
++    // classic: mono to mono a byte of both planes at a time (the same pixels as the loop below: a mono pixel reads
++    // back black, white or 0, and is set again as it was; only 0, the unset pixel, can match the key black).
++    if (dest->mono() && pixels_->mono() && (!transparent || key == 0)) {
++        verity::gfx::Copy(*dest, area.left, area.top, *pixels_,
++                          verity::gfx::Rect{area.left - x, area.top - y, area.right - x, area.bottom - y},
++                          transparent ? std::optional<verity::gfx::ColorKey>(verity::gfx::ColorKey{}) : std::nullopt);
++        verity::legacy::Display::Instance().Invalidate();
++        return;
++    }
+     for (int dy = area.top; dy < area.bottom; ++dy)
+         for (int dx = area.left; dx < area.right; ++dx) {
+             const std::uint32_t raw = pixels_->Get(dx - x, dy - y);

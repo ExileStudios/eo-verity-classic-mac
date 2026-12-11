@@ -1,0 +1,26 @@
+// <condition_variable> for the classic Mac build: the real header, plus std::condition_variable when the C++ library
+// was built without threads (Retro68's is). With one thread nobody else can notify, so a wait returns at once and the
+// caller's own loop re-checks its condition. docs/DEVIATIONS.md, "The C++ library".
+#pragma once
+
+#include <mutex>
+
+#include_next <condition_variable>
+
+#if !defined(_GLIBCXX_HAS_GTHREADS)
+namespace std {
+
+class condition_variable {
+public:
+    condition_variable() noexcept = default;
+    condition_variable(const condition_variable&) = delete;
+    condition_variable& operator=(const condition_variable&) = delete;
+    void notify_one() noexcept {}
+    void notify_all() noexcept {}
+    void wait(unique_lock<mutex>&) {}
+    template <class Predicate>
+    void wait(unique_lock<mutex>&, Predicate) {}
+};
+
+} // namespace std
+#endif

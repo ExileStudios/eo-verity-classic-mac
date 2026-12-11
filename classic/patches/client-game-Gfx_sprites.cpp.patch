@@ -1,0 +1,25 @@
+--- a/client/game/Gfx_sprites.cpp
++++ b/client/game/Gfx_sprites.cpp
+@@ -1014,12 +1014,20 @@
+                     frame_rect.left += 18;
+                     frame_rect.right += 18;
+                 }
++                // classic: a step cell not drawn yet (the last two are drawn once the player first moves, and a slow
++                // Mac draws them a step or more later) shows the matching first-half cell, else the standing cell,
++                // instead of an empty cell: the player vanished for a frame of each step.
++                int walk_cell = player.walk_frame + 1;
++                if (walk_cell >= 3 && !player.walk_tail_sheets_loaded)
++                    walk_cell -= 2;
++                if (walk_cell <= 2 && !player.walk_sheets_loaded)
++                    walk_cell = 0;
+                 if ((player.direction == FacingDirection_Down) || player.direction == FacingDirection_Right)
+                     BlitFrame(frame_rect, player.resources->front_sheet,
+-                        player.resources->GetFrameRect(player.walk_frame + 1), true, true);
++                        player.resources->GetFrameRect(walk_cell), true, true);
+                 else
+                     BlitFrame(frame_rect, player.resources->back_sheet,
+-                        player.resources->GetFrameRect(player.walk_frame + 1), true, true);
++                        player.resources->GetFrameRect(walk_cell), true, true);
+                 if (player.health_bar_shown)
+                 {
+                     int walk_bar_y;

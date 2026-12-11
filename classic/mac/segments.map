@@ -1,0 +1,127 @@
+# The small-memory build's segment map (Retro68's --mac-segments; docs/DEVIATIONS.md, "Segments"). Retro68 loads a
+# segment the first time one of its functions is called; code that a run never reaches never takes memory, and
+# MacHost unloads the phase segments (start-up, title) once their phase is over. Everything not listed here goes in
+# segment 2, "Main", with the code every phase needs. Patterns match object files (and archive members).
+
+SEGMENT Start-up
+    */TMainForm_dfm.cpp.obj
+    */Configuration.cpp.obj
+    */Register.cpp.obj
+    */Fileprotection.cpp.obj
+    */Filelogger.cpp.obj
+
+SEGMENT Sound
+    */audio/Mixer.cpp.obj
+    */audio/Music.cpp.obj
+    */audio/SoundFontSynth.cpp.obj
+    */audio/DlsSoundFont.cpp.obj
+    */audio/GeneralUserVoicing.cpp.obj
+    */legacy/DirectMusic.cpp.obj
+    */legacy/TDxSoundInput.cpp.obj
+    */Midiplayer.cpp.obj
+    */Sfxprotection.cpp.obj
+    */Sys_soundmap.cpp.obj
+
+SEGMENT Title
+    */Gfx_menu.cpp.obj
+    */Ctrl_menu.cpp.obj
+    */Gfx_intro.cpp.obj
+    */Ctrl_into.cpp.obj
+    */Ctrl_credits.cpp.obj
+
+SEGMENT Shops and services
+    */Ctrl_shop.cpp.obj
+    */Gfx_shop.cpp.obj
+    */Itemshop.cpp.obj
+    */Itemcraft.cpp.obj
+    */Ctrl_bank.cpp.obj
+    */Gfx_bank.cpp.obj
+    */Ctrl_locker.cpp.obj
+    */Ctrl_chest.cpp.obj
+    */Gfx_chest.cpp.obj
+    */Ctrl_inn.cpp.obj
+    */Ctrl_priest.cpp.obj
+    */Ctrl_law.cpp.obj
+    */Ctrl_learn.cpp.obj
+    */Learnitem.cpp.obj
+    */Ctrl_barber.cpp.obj
+    */Gfx_barber.cpp.obj
+
+SEGMENT Social
+    */Ctrl_trade.cpp.obj
+    */Gfx_trade.cpp.obj
+    */Ctrl_guild.cpp.obj
+    */Ctrl_group.cpp.obj
+    */Ctrl_groupmember.cpp.obj
+    */Ctrl_social.cpp.obj
+    */Gfx_social.cpp.obj
+    */Ctrl_playerlist.cpp.obj
+
+SEGMENT Boards and books
+    */Ctrl_book.cpp.obj
+    */Ctrl_msgboard.cpp.obj
+    */Gfx_msgboard.cpp.obj
+    */Ctrl_memo.cpp.obj
+    */Ctrl_news.cpp.obj
+    */Ctrl_help.cpp.obj
+    */Ctrl_report.cpp.obj
+    */Ctrl_quests.cpp.obj
+
+SEGMENT Music boxes
+    */Ctrl_jukebox.cpp.obj
+    */Gfx_jukebox.cpp.obj
+    */Ctrl_musician.cpp.obj
+    */Gfx_musician.cpp.obj
+
+SEGMENT Character panels
+    */Ctrl_paperdoll.cpp.obj
+    */Ctrl_stats.cpp.obj
+    */Gfx_stats.cpp.obj
+    */Ctrl_skills.cpp.obj
+    */Ctrl_spells.cpp.obj
+    */Ctrl_settings.cpp.obj
+
+# The C++ library as Retro68's default map splits it.
+SEGMENT libstdc++ locale
+    */libstdc++.a:locale.o
+    */libstdc++.a:locale_faces.o
+    */libstdc++.a:locale_init.o
+
+SEGMENT libstdc++ locale-inst
+    */libstdc++.a:locale-inst.o
+
+SEGMENT libstdc++ wlocale-inst
+    */libstdc++.a:wlocale-inst.o
+
+SEGMENT libstdc++ cp-demangle
+    */libstdc++.a:cp-demangle.o
+
+# The C++ library's code a running game calls (strings, exceptions, type info, trees, new and delete), apart from
+# its streams, locales and file system paths, which only loading and saving files reach: those stay out of memory,
+# or are unloaded again, while the game runs.
+SEGMENT libstdc++ core
+    */libstdc++.a:string-inst.o
+    */libstdc++.a:cow-string-inst.o
+    */libstdc++.a:eh_*.o
+    */libstdc++.a:vterminate.o
+    */libstdc++.a:*class_type_info.o
+    */libstdc++.a:dyncast.o
+    */libstdc++.a:tinfo.o
+    */libstdc++.a:tree.o
+    */libstdc++.a:system_error.o
+    */libstdc++.a:*stdexcept.o
+    */libstdc++.a:functexcept.o
+    */libstdc++.a:functional.o
+    */libstdc++.a:guard*.o
+    */libstdc++.a:bad_*.o
+    */libstdc++.a:new_*.o
+    */libstdc++.a:del_*.o
+    */libstdc++.a:shared_ptr.o
+    */libstdc++.a:snprintf_lite.o
+    */libstdc++.a:chrono.o
+    */libstdc++.a:misc-inst.o
+    */libstdc++.a:hash_bytes.o
+    */libstdc++.a:list.o
+
+SEGMENT libstdc++ streams and locales
+    */libstdc++.a:*

@@ -1,0 +1,235 @@
+--- a/client/game/TMainForm.cpp
++++ b/client/game/TMainForm.cpp
+@@ -2,6 +2,8 @@
+ #pragma hdrstop
+ 
+ #include "Tmainform.h"
++#include <classic/MapCull.h> // classic
++#include <classic/MapLoads.h> // classic
+ #include "Gfx_bank.h"
+ #include "Gfx_effect.h"
+ #include "Gfx_game.h"
+@@ -617,27 +619,41 @@
+     {
+         players->LoadPendingGraphics();
+         npcs->LoadPendingGraphics();
+-        gfx->tiles->LoadPendingGraphic();
+-        gfx->tops->LoadPendingGraphic();
+-        gfx->blends->LoadPendingGraphic();
+-        gfx->items->LoadPendingGraphics();
++        if (!classic::MapLoadsHeld()) // classic: room first
++            gfx->tiles->LoadPendingGraphic();
++        if (!classic::MapLoadsHeld()) // classic: room first
++            gfx->tops->LoadPendingGraphic();
++        if (!classic::MapLoadsHeld()) // classic: room first
++            gfx->blends->LoadPendingGraphic();
++        if (!classic::MapLoadsHeld()) // classic: room first
++            gfx->items->LoadPendingGraphics();
+     }
+     if (display_width % 4 == 2)
+     {
+-        gfx->walls->LoadPendingGraphic();
+-        gfx->objects->LoadPendingGraphic();
+-        gfx->tiles->LoadPendingGraphic();
+-        gfx->tops->LoadPendingGraphic();
+-        gfx->blends->LoadPendingGraphic();
++        if (!classic::MapLoadsHeld()) // classic: room first
++            gfx->walls->LoadPendingGraphic();
++        if (!classic::MapLoadsHeld()) // classic: room first
++            gfx->objects->LoadPendingGraphic();
++        if (!classic::MapLoadsHeld()) // classic: room first
++            gfx->tiles->LoadPendingGraphic();
++        if (!classic::MapLoadsHeld()) // classic: room first
++            gfx->tops->LoadPendingGraphic();
++        if (!classic::MapLoadsHeld()) // classic: room first
++            gfx->blends->LoadPendingGraphic();
+         gfx->effects->LoadPendingGraphic();
+     }
+     if (display_width % 4 == 3)
+     {
+-        gfx->masks->LoadPendingGraphic();
+-        gfx->objects->LoadPendingGraphic();
+-        gfx->walls->LoadPendingGraphic();
+-        gfx->tiles->LoadPendingGraphic();
+-        gfx->items->LoadPendingGraphics();
++        if (!classic::MapLoadsHeld()) // classic: room first
++            gfx->masks->LoadPendingGraphic();
++        if (!classic::MapLoadsHeld()) // classic: room first
++            gfx->objects->LoadPendingGraphic();
++        if (!classic::MapLoadsHeld()) // classic: room first
++            gfx->walls->LoadPendingGraphic();
++        if (!classic::MapLoadsHeld()) // classic: room first
++            gfx->tiles->LoadPendingGraphic();
++        if (!classic::MapLoadsHeld()) // classic: room first
++            gfx->items->LoadPendingGraphics();
+         gfx->icons->LoadPendingGraphic();
+         gfx->effects->LoadPendingGraphic();
+     }
+@@ -1027,6 +1043,7 @@
+                     map_request = map_request + MainForm->net_client->EncodeNumber(map->warp_session_id, 2);
+                     net_client->SendPacket(AC_GET, OP_MAP, map_request);
+                 }
++                classic::InvalidateGround(); // classic: a new map's ground
+                 flip_needed = true;
+             }
+             else if ((map->ConsumeCursorMoved() || npcs->ConsumeRedraw() || players->ConsumeRedraw() || redraw_needed ||
+@@ -1045,6 +1062,7 @@
+                     shake_offset = animation->interface_controller->shake_offset;
+                 OffscreenSurface->Blt(&gfx->game->view_clip_rect, 0, 0, DDBLT_COLORFILL | DDBLT_WAIT,
+                     gfx->game->view_fill_fx);
++                classic::BeginMapDraw(); // classic: the map's copies kept to what the screen shows
+                 // The tiles around the centre; the rows run on to the bottom of the map.
+                 int first_x = map->GetCenterX() - 28;
+                 int last_x = map->GetCenterX() + 28;
+@@ -1056,7 +1074,11 @@
+                     first_y = 0;
+                 if (map->GetWidth() < last_x)
+                     last_x = map->GetWidth();
+-                for (int i = first_y; i <= last_y; i++)
++                // classic: the ground kept from the last pass; the loops draw what a scroll uncovered, or nothing.
++                const bool ground = classic::BeginGround(OffscreenSurface->pixels(),
++                    map->GetScrollOffsetX() + 278 + shake_offset, map->GetScrollOffsetY() + 134, map->map_id,
++                    map->tile_frame, config->GetShowShadows());
++                for (int i = first_y; ground && i <= last_y; i++)
+                 {
+                     for (int j = first_x; j <= last_x; j++)
+                     {
+@@ -1066,7 +1088,8 @@
+                             ground_x += shake_offset;
+                         if (map->ground_tiles[j][i] >= 1)
+                         {
+-                            if (net_client->IsInDrawRange(map->GetCenterX(), map->GetCenterY(), j, i))
++                            if (net_client->IsInDrawRange(map->GetCenterX(), map->GetCenterY(), j, i) &&
++                                classic::MayShow(ground_x, ground_y, 0, 0, 64, 32)) // classic
+                             {
+                                 if (gfx->tiles->RequestGraphic(map->ground_tiles[j][i]))
+                                 {
+@@ -1078,12 +1101,15 @@
+                                         MainForm->map->has_animated_tiles = true;
+                                 }
+                                 else
++                                {
+                                     redraw_needed = true;
++                                    classic::GroundIncomplete(); // classic
++                                }
+                             }
+                         }
+                     }
+                 }
+-                if (config->GetShowShadows())
++                if (ground && config->GetShowShadows()) // classic: ground
+                 {
+                     for (int k = first_y; k <= last_y; k++)
+                     {
+@@ -1095,17 +1121,22 @@
+                                 shadow_x += shake_offset;
+                             if (map->blend_tiles[m][k] >= 1)
+                             {
+-                                if (net_client->IsObjectInDrawRange(map->GetCenterX(), map->GetCenterY(), m, k))
++                                if (net_client->IsObjectInDrawRange(map->GetCenterX(), map->GetCenterY(), m, k) &&
++                                    classic::MayShow(shadow_x, shadow_y, 48, 24, 112, 56)) // classic
+                                 {
+                                     if (gfx->blends->RequestGraphic(map->blend_tiles[m][k]))
+                                         gfx->game->BlitClippedAlpha(shadow_x - 24, shadow_y - 12,
+                                             gfx->blends->GetGraphic(map->blend_tiles[m][k]).resource->surface,
+                                             gfx->blends->GetGraphic(map->blend_tiles[m][k]).resource->surface_rect, 48);
++                                    else
++                                        classic::GroundIncomplete(); // classic
+                                 }
+                             }
+                         }
+                     }
+                 }
++                if (classic::EndGround(OffscreenSurface->pixels(), map->has_animated_tiles)) // classic
++                    map->has_animated_tiles = true;
+                 // Row by row from the back: each tile's items, overlay, object, people, effects, masks and walls.
+                 for (int n = first_y - 1; n <= last_y; n++)
+                 {
+@@ -1170,7 +1201,8 @@
+                                                 if (map_item.amount > 99999)
+                                                     item_graphic = 138;
+                                             }
+-                                            if (net_client->IsInDrawRange(map->GetCenterX(), map->GetCenterY(), ii, n))
++                                            if (net_client->IsInDrawRange(map->GetCenterX(), map->GetCenterY(), ii, n) &&
++                                                classic::MayShow(screen_x, screen_y, 64, 64, 128, 96)) // classic
+                                             {
+                                                 if (gfx->items->RequestGraphic(item_graphic))
+                                                 {
+@@ -1192,7 +1224,8 @@
+                             }
+                             if (map->overlay_tiles[ii][n] >= 1)
+                             {
+-                                if (net_client->IsInDrawRange(map->GetCenterX(), map->GetCenterY(), ii, n))
++                                if (net_client->IsInDrawRange(map->GetCenterX(), map->GetCenterY(), ii, n) &&
++                                    classic::MayShow(screen_x, screen_y, 0, 32, 64, 32)) // classic
+                                 {
+                                     if (gfx->tiles->RequestGraphic(map->overlay_tiles[ii][n]))
+                                         gfx->game->BlitClipped(screen_x, screen_y - 32,
+@@ -1202,7 +1235,8 @@
+                             }
+                             if (map->objects[ii][n] >= 1)
+                             {
+-                                if (net_client->IsTallObjectInDrawRange(map->GetCenterX(), map->GetCenterY(), ii, n))
++                                if (net_client->IsTallObjectInDrawRange(map->GetCenterX(), map->GetCenterY(), ii, n) &&
++                                    classic::MayShow(screen_x, screen_y, 224, 480, 288, 64)) // classic
+                                 {
+                                     char draw_object = true;
+                                     int object_spec = this->map->GetTileSpec(ii, n);
+@@ -1690,7 +1724,8 @@
+                             }
+                             if (map->masks[ii][n] >= 1)
+                             {
+-                                if (net_client->IsObjectInDrawRange(map->GetCenterX(), map->GetCenterY(), ii, n))
++                                if (net_client->IsObjectInDrawRange(map->GetCenterX(), map->GetCenterY(), ii, n) &&
++                                    classic::MayShow(screen_x, screen_y, 224, 480, 288, 64)) // classic
+                                 {
+                                     if (gfx->masks->RequestGraphic(map->masks[ii][n]))
+                                     {
+@@ -1705,7 +1740,8 @@
+                             }
+                             if (map->walls[ii][n] >= 1)
+                             {
+-                                if (net_client->IsWallInDrawRange(map->GetCenterX(), map->GetCenterY(), ii, n))
++                                if (net_client->IsWallInDrawRange(map->GetCenterX(), map->GetCenterY(), ii, n) &&
++                                    classic::MayShow(screen_x, screen_y, 32, 360, 96, 64)) // classic
+                                 {
+                                     if (gfx->walls->RequestGraphic(map->walls[ii][n]))
+                                     {
+@@ -1727,7 +1763,8 @@
+                         {
+                             if (map->walls_next_row[ii][n + 1] >= 1)
+                             {
+-                                if (net_client->IsWallInDrawRange(map->GetCenterX(), map->GetCenterY(), ii, n + 1))
++                                if (net_client->IsWallInDrawRange(map->GetCenterX(), map->GetCenterY(), ii, n + 1) &&
++                                    classic::MayShow(screen_x, screen_y, 32, 360, 96, 80)) // classic
+                                 {
+                                     if (gfx->walls->RequestGraphic(map->walls_next_row[ii][n + 1]))
+                                     {
+@@ -1749,7 +1786,8 @@
+                         {
+                             if (map->top_tiles[ii][n] >= 1)
+                             {
+-                                if (net_client->IsInDrawRange(map->GetCenterX(), map->GetCenterY(), ii, n))
++                                if (net_client->IsInDrawRange(map->GetCenterX(), map->GetCenterY(), ii, n) &&
++                                    classic::MayShow(screen_x, screen_y, 32, 96, 96, 32)) // classic
+                                 {
+                                     if (gfx->tops->RequestGraphic(map->top_tiles[ii][n]))
+                                         gfx->game->BlitClipped(screen_x, screen_y - 64,
+@@ -1770,7 +1808,8 @@
+                             top_mask_cell_x += shake_offset;
+                         if (map->top_masks[kk][jj] >= 1)
+                         {
+-                            if (net_client->IsObjectInDrawRange(map->GetCenterX(), map->GetCenterY(), kk, jj))
++                            if (net_client->IsObjectInDrawRange(map->GetCenterX(), map->GetCenterY(), kk, jj) &&
++                                classic::MayShow(top_mask_cell_x, top_mask_cell_y, 224, 480, 288, 64)) // classic
+                             {
+                                 if (gfx->masks->RequestGraphic(map->top_masks[kk][jj]))
+                                 {
+@@ -1792,6 +1831,7 @@
+                     if (net_client->GetPlayerId() == own_player.player_id)
+                         gfx->sprites->DrawPlayer(own_player, true, shake_offset);
+                 }
++                classic::EndMapDraw(); // classic
+                 if (VerityAgeThisFrame())
+                 {
+                     gfx->tiles->AgeGraphics();

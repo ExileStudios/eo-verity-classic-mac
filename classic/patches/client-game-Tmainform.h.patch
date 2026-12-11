@@ -1,0 +1,26 @@
+--- a/client/game/Tmainform.h
++++ b/client/game/Tmainform.h
+@@ -9,6 +9,7 @@
+ #include <ExtCtrls.hpp>
+ #include <Graphics.hpp>
+ #include "Animationprotector.h"
++#include <classic/OpaqueSurfaces.h> // classic
+ #include "Classvalues.h"
+ #include "Configuration.h"
+ #include "Filelogger.h"
+@@ -321,6 +322,7 @@ GraphicSize Class::LoadSurface(HMODULE library, int resource_id) \
+     if (surface->Created) \
+         surface->Destroy(); \
+     surface->GetSurfaceDesc(surface_desc); \
++    classic::MarkOpaqueOnly(surface); /* classic: copied plainly only: one plane */ \
+     surface->Create(surface_desc, MainForm->Dx_Draw1); \
+     size.width = MainForm->resource_bitmap->Width; \
+     size.height = MainForm->resource_bitmap->Height; \
+@@ -571,6 +573,7 @@ GraphicSize Class::LoadBackground(HMODULE library, int resource_id) \
+     if (background_surface->Created) \
+         background_surface->Destroy(); \
+     background_surface->GetSurfaceDesc(surface_desc); \
++    classic::MarkOpaqueOnly(background_surface); /* classic: copied plainly only: one plane */ \
+     background_surface->Create(surface_desc, MainForm->Dx_Draw1); \
+     size.width = MainForm->resource_bitmap->Width; \
+     size.height = MainForm->resource_bitmap->Height; \

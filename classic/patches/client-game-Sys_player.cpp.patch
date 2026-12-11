@@ -1,0 +1,26 @@
+--- a/client/game/Sys_player.cpp
++++ b/client/game/Sys_player.cpp
+@@ -8,6 +8,7 @@
+ #include "Gfx_game.h"
+ #include "Ctrl_interface.h"
+ #include "Gfx_playername.h"
++#include <classic/MapCull.h> // classic
+ #pragma package(smart_init)
+ 
+ Player::Player()
+@@ -320,10 +321,11 @@
+     int screen_y = 16 * x + 16 * y + MainForm->map->GetScrollOffsetY() + 76 - balloon_height - 2 * gender;
+     if (MainForm->animation->interface_controller->is_shaking)
+         screen_x += MainForm->animation->interface_controller->shake_offset;
+-    MainForm->gfx->game->BlitClippedAlpha(GetAnimatedPosition(screen_x, screen_y).x,
+-        GetAnimatedPosition(screen_x, screen_y).y, balloon->fill_surface, balloon->bubble_rect, 160);
+-    MainForm->gfx->game->BlitClipped(GetAnimatedPosition(screen_x, screen_y).x,
+-        GetAnimatedPosition(screen_x, screen_y).y, balloon->text_surface, balloon->bubble_rect);
++    // classic: a balloon partly outside the part of the map a small screen shows moves in (classic/MapCull.h).
++    Windows::TPoint at = GetAnimatedPosition(screen_x, screen_y);
++    classic::KeepInShown(at.x, at.y, balloon_width, balloon_height);
++    MainForm->gfx->game->BlitClippedAlpha(at.x, at.y, balloon->fill_surface, balloon->bubble_rect, 160);
++    MainForm->gfx->game->BlitClipped(at.x, at.y, balloon->text_surface, balloon->bubble_rect);
+ }
+ 
+ // Draws the shared name label centred above the player.

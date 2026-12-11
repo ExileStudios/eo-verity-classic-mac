@@ -1,0 +1,14 @@
+--- a/client/game/Sys_players.cpp
++++ b/client/game/Sys_players.cpp
+@@ -1034,7 +1034,10 @@
+                     }
+                 }
+             }
+-            if ((i->walking || i->walk_start || i->jumping || i->jump_start) && !i->walk_tail_sheets_loaded)
++            // classic: the own character's last step cells too, after its first two, before it first moves.
++            if ((i->walking || i->walk_start || i->jumping || i->jump_start ||
++                    (MainForm->net_client->GetPlayerId() == i->player_id && i->walk_sheets_loaded)) &&
++                !i->walk_tail_sheets_loaded)
+             {
+                 try
+                 {

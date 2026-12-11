@@ -1,0 +1,57 @@
+--- a/client/game/Gfx_game.cpp
++++ b/client/game/Gfx_game.cpp
+@@ -3,6 +3,8 @@
+ 
+ #include "Gfx_game.h"
+ #include "Tmainform.h"
++#include <classic/OpaqueSurfaces.h> // classic
++#include <classic/MapCull.h>        // classic
+ #include "Ctrl_game.h"
+ #include "Gfx_bank.h"
+ #include "Gfx_icon.h"
+@@ -74,10 +76,12 @@
+     surface_desc->Width = 290;
+     surface_desc->Height = 125;
+     message_box_surface->GetSurfaceDesc(surface_desc);
++    classic::MarkOpaqueOnly(message_box_surface); // classic: only ever copied plainly (no colour key): one plane
+     message_box_surface->Create(surface_desc, MainForm->Dx_Draw1);
+     surface_desc->Width = 290;
+     surface_desc->Height = 189;
+     text_box_surface->GetSurfaceDesc(surface_desc);
++    classic::MarkOpaqueOnly(text_box_surface); // classic: only ever copied plainly (no colour key): one plane
+     text_box_surface->Create(surface_desc, MainForm->Dx_Draw1);
+     surface_desc->Width = 182;
+     surface_desc->Height = 290;
+@@ -90,10 +94,12 @@
+     surface_desc->Width = 380;
+     surface_desc->Height = 580;
+     paperdoll_surface->GetSurfaceDesc(surface_desc);
++    classic::MarkOpaqueOnly(paperdoll_surface); // classic: only ever copied plainly (no colour key): one plane
+     paperdoll_surface->Create(surface_desc, MainForm->Dx_Draw1);
+     surface_desc->Width = 380;
+     surface_desc->Height = 290;
+     book_surface->GetSurfaceDesc(surface_desc);
++    classic::MarkOpaqueOnly(book_surface); // classic: only ever copied plainly (no colour key): one plane
+     book_surface->Create(surface_desc, MainForm->Dx_Draw1);
+     surface_desc->Width = 265;
+     surface_desc->Height = 148;
+@@ -288,6 +294,9 @@
+     char result = 1;
+     int width = source_rect.right - source_rect.left;
+     int height = source_rect.bottom - source_rect.top;
++    // classic: drawing the map, a blend wholly outside what the screen shows of it is skipped (classic/MapCull.h).
++    if (classic::CulledInMap(640, 480, x + view_clip_rect.left, y + view_clip_rect.top, width, height))
++        return;
+     if (x + width < view_rect.left)
+         result = 0;
+     if (y + height < view_rect.top)
+@@ -318,6 +327,9 @@
+     char result = 1;
+     int width = source_rect.right - source_rect.left;
+     int height = source_rect.bottom - source_rect.top;
++    // classic: drawing the map, a blend wholly outside what the screen shows of it is skipped (classic/MapCull.h).
++    if (classic::CulledInMap(640, 480, x + view_clip_rect.left, y + view_clip_rect.top, width, height))
++        return;
+     if (x + width < view_rect.left)
+         result = 0;
+     if (y + height < view_rect.top)

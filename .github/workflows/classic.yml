@@ -1,0 +1,69 @@
+# EO Verity Classic Mac's CI (everything it builds is under classic/; it runs only when classic/ changes).
+#
+# The bridge's tests, then Verity's client built in Retro68's container for 68020 and later 68k Macs and for PowerPC
+# (classic/mac/build.sh), kept as disk images; a v* tag attaches them to a draft release. The images hold the app
+# only: no game data, no Apple software. The 68000 (SE) build needs its own C++ library (classic/docs/DEVIATIONS.md,
+# "The C++ library") and is built outside the CI for now.
+name: classic
+
+on:
+  push:
+    paths: ["classic/**"]
+  pull_request:
+    paths: ["classic/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: ghcr.io/autc04/retro68:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bridge tests
+        working-directory: classic
+        run: python3 -I tests/bridge_test.py
+
+      - name: Build the 68020 and PowerPC apps
+        env:
+          VERITY_TARGETS: "68020 ppc"
+          VERITY_JOBS: "4"
+        run: |
+          ln -s "$GITHUB_WORKSPACE" /src
+          mkdir -p /build
+          bash /src/classic/mac/build.sh
+
+      - name: Disk images
+        run: |
+          version=$(cat classic/VERSION)
+          mkdir -p out
+          cp /build/68020/VerityClassic.dsk "out/EO-Verity-Classic-Mac-$version-68k.dsk"
+          cp /build/ppc/VerityClassic.dsk "out/EO-Verity-Classic-Mac-$version-PPC.dsk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eo-verity-classic-mac-disk-images
+          path: out/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: eo-verity-classic-mac-disk-images
+          path: out
+
+      - name: Attach the disk images to a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/*.dsk --repo "$GITHUB_REPOSITORY" --draft \
+              --title "EO Verity Classic Mac ${GITHUB_REF_NAME#v}" --notes "See classic/CHANGELOG.md."

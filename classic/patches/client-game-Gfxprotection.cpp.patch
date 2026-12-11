@@ -1,0 +1,26 @@
+--- a/client/game/Gfxprotection.cpp
++++ b/client/game/Gfxprotection.cpp
+@@ -20,6 +20,7 @@
+ #include "Gfx_maptops.h"
+ #include "Gfx_mapwalls.h"
+ #include "Gfx_menu.h"
++#include <TDx_Draw_Library_Install.H> // classic: the menu artwork's Destroy (CreateGameGraphics)
+ #include "Gfx_msgboard.h"
+ #include "Gfx_musician.h"
+ #include "Gfx_npcs.h"
+@@ -311,9 +312,15 @@
+     }
+ }
+ 
++extern "C" void VerityReserveRelease(); // classic: classic/mac/src/MacMalloc.c
++
+ // Makes the game screen's interface and game graphics together, once.
+ void GfxController::CreateGameGraphics()
+ {
++    // classic: the menu's artwork (a 640 x 480 surface) isn't shown while the game runs: let go before the game's
++    // own graphics are made, so a 4 MB Mac has the room. LoadArtwork makes it again for the next menu screen.
++    menu->artwork->Destroy();
++    VerityReserveRelease(); // classic: the start-up reserve's room, for the graphics made next (MacMalloc.c)
+     if (!game_created)
+     {
+         interface_graphics = new InterfaceGraphics();

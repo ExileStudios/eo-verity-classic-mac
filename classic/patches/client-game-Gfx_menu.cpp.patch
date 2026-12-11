@@ -1,0 +1,47 @@
+--- a/client/game/Gfx_menu.cpp
++++ b/client/game/Gfx_menu.cpp
+@@ -8,6 +8,7 @@
+ #include "Gfx_interface.h"
+ #include <TDx_Draw_Library_Install.H>
+ #include <stdlib.h>
++#include <classic/OpaqueSurfaces.h> // classic
+ #pragma package(smart_init)
+ #define MENU_BUTTON_PITCH 40
+ 
+@@ -15,6 +16,7 @@
+ {
+     background = new TDx_DrawSurface(NULL);
+     artwork = new TDx_DrawSurface(NULL);
++    classic::MarkKeyedSource(artwork); // classic: 640 x 480 but copied keyed (its characters): it keeps a mask
+     main_menu_buttons = new TDx_DrawSurface(NULL);
+     wide_buttons = new TDx_DrawSurface(NULL);
+     small_buttons = new TDx_DrawSurface(NULL);
+@@ -276,6 +278,12 @@
+ void MenuGraphics::LoadBackground(int library, int resource_id)
+ {
+     HDC dc;
++    // classic: the backdrop is let go while the game runs (Packetproces.cpp, entering the game); made again here.
++    if (!background->Created)
++    {
++        background->GetSurfaceDesc(background_desc);
++        background->Create(background_desc, MainForm->Dx_Draw1);
++    }
+     MainForm->resource_bitmap->Width = 0;
+     MainForm->resource_bitmap->Height = 0;
+     MainForm->resource_bitmap->Transparent = false;
+@@ -412,6 +420,15 @@
+ void MenuGraphics::LoadArtwork(int library, int resource_id)
+ {
+     HDC dc;
++    // classic: the artwork surface is let go while the game runs (GfxController::CreateGameGraphics); a menu
++    // screen's artwork makes it again, as the constructor did.
++    if (!artwork->Created)
++    {
++        surface_desc->Width = 640;
++        surface_desc->Height = 480;
++        artwork->GetSurfaceDesc(surface_desc);
++        artwork->Create(surface_desc, MainForm->Dx_Draw1);
++    }
+     MainForm->resource_bitmap->Width = 0;
+     MainForm->resource_bitmap->Height = 0;
+     MainForm->resource_bitmap->Transparent = false;

@@ -1,0 +1,22 @@
+--- a/client/game/Packetproces.cpp
++++ b/client/game/Packetproces.cpp
+@@ -3,6 +3,9 @@
+ 
+ #include "Packetproces.h"
+ #include "Tmainform.h"
++#include "Gfxprotection.h"             // classic: the menu backdrop let go in the game
++#include "Gfx_menu.h"
++#include <TDx_Draw_Library_Install.H>
+ #include "Ctrl_chat.h"
+ #include "Ctrl_menu.h"
+ #include "Ctrl_priest.h"
+@@ -225,6 +228,9 @@
+                 MainForm->registry->BuildCharacterKeys();
+                 MainForm->animation->StopReplyTimeout();
+                 MainForm->animation->menu->is_loading_world = false;
++                // classic: the menu's backdrop (640 x 480) isn't drawn in the game; LoadBackground makes it again
++                // when a menu screen is built.
++                MainForm->gfx->menu->background->Destroy();
+                 MainForm->edits->Clear();
+                 MainForm->players->Clear();
+                 MainForm->effects->Clear();

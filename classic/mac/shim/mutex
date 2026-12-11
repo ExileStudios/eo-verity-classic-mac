@@ -1,0 +1,49 @@
+// <mutex> for the classic Mac build: the real header, plus std::mutex and std::recursive_mutex when the C++ library
+// was built without threads (Retro68's is). A classic Mac program has one thread, so a lock has nothing to wait for:
+// lock and unlock only keep a count, and a lock taken twice where it may not be is reported by try_lock as the real
+// one would. docs/DEVIATIONS.md, "The C++ library".
+#pragma once
+
+#include_next <mutex>
+
+#if !defined(_GLIBCXX_HAS_GTHREADS)
+namespace std {
+
+class mutex {
+public:
+    constexpr mutex() noexcept = default;
+    mutex(const mutex&) = delete;
+    mutex& operator=(const mutex&) = delete;
+    void lock() { held_ = true; }
+    bool try_lock() noexcept
+    {
+        if (held_)
+            return false;
+        held_ = true;
+        return true;
+    }
+    void unlock() { held_ = false; }
+
+private:
+    bool held_ = false;
+};
+
+class recursive_mutex {
+public:
+    constexpr recursive_mutex() noexcept = default;
+    recursive_mutex(const recursive_mutex&) = delete;
+    recursive_mutex& operator=(const recursive_mutex&) = delete;
+    void lock() { ++depth_; }
+    bool try_lock() noexcept
+    {
+        ++depth_;
+        return true;
+    }
+    void unlock() { --depth_; }
+
+private:
+    int depth_ = 0;
+};
+
+} // namespace std
+#endif
