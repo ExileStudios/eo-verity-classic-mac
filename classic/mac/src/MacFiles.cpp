@@ -12,6 +12,7 @@
 #include <compat/Paths.h>
 
 #include "MacFiles.h"
+#include "MacSystem.h"
 
 #include <Files.h>
 
@@ -144,9 +145,12 @@ int _open_r(struct _reent*, const char* path, int flags, int)
             return -1;
         }
     }
+    // PBHOpenDF (the data fork, never a driver of the same name) is System 7's; System 6 has HOpen alone.
     short reference = 0;
-    OSErr error = HOpenDF(0, 0, name, permission, &reference);
-    if (error == paramErr) // System 6 before 6.0.? has no OpenDF
+    OSErr error = paramErr;
+    if (verity::classic::System().open_data_fork)
+        error = HOpenDF(0, 0, name, permission, &reference);
+    if (error == paramErr)
         error = HOpen(0, 0, name, permission, &reference);
     if (error != noErr) {
         errno = error == fnfErr || error == dirNFErr ? ENOENT : EACCES;

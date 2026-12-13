@@ -118,6 +118,7 @@ set(BACKEND_SOURCES
     src/MacEntry.cpp
     src/MacHost.cpp
     src/MacFiles.cpp
+    src/MacSystem.cpp
     src/LinkTransport.cpp
     src/MacTcp.c
     src/Settings.cpp
@@ -142,10 +143,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL RetroPPC)
 endif()
 
 # The resources (rsrc/verity.r) with this build's partition and settings. The faithful build's 16-bit surfaces alone
-# are 6.4 MB (docs/DEVIATIONS.md, "Two builds").
+# are 6.4 MB (docs/DEVIATIONS.md, "Two builds"). The small-memory build's minimum: under MultiFinder on the emulated SE
+# a 3,100 KB partition ran out of memory before the title screen and 3,200 KB reached it (docs/DEVIATIONS.md, "Memory").
 if(VERITY_SMALL_MEMORY)
     set(VERITY_PARTITION_KB 3584 CACHE STRING "The SIZE resource's preferred partition, KB")
-    set(VERITY_MINIMUM_KB 3072 CACHE STRING "The SIZE resource's minimum partition, KB")
+    set(VERITY_MINIMUM_KB 3328 CACHE STRING "The SIZE resource's minimum partition, KB")
 else()
     set(VERITY_PARTITION_KB 24576 CACHE STRING "The SIZE resource's preferred partition, KB")
     set(VERITY_MINIMUM_KB 16384 CACHE STRING "The SIZE resource's minimum partition, KB")

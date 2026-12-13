@@ -1,10 +1,10 @@
 #include "MacHost.h"
+#include "MacSystem.h"
 #include "Segments.h"
 
 #include <Events.h>
 #include <Files.h>
 #include <Fonts.h>
-#include <Gestalt.h>
 #include <LowMem.h>
 #include <Memory.h>
 #include <Menus.h>
@@ -714,9 +714,8 @@ struct MacHost::Impl {
     PixMap colour_map{};
     std::vector<std::uint16_t> colour_bits;
     // A 1-bit screen smaller than the frame (the compact Macs' 512 x 342): the whole screen, the menu bar hidden
-    // (its height kept here to give back), and the frame shown in pieces (classic/ScreenLayout.h).
+    // (its height kept in g_hidden_menu_bar to give back), and the frame shown in pieces (classic/ScreenLayout.h).
     bool layout = false;
-    short hidden_menu_bar = 0;
     ScreenPiece pieces[kMostPieces]{};
     int piece_count = 0;
     ScreenPhase last_phase = ScreenPhase::kOther; // the phase and map pass count at the last Present
@@ -1116,13 +1115,36 @@ void Trace(const std::string& line)
 #endif
 }
 
+namespace {
+// The menu bar's height while the game hides it (the compact Macs' layout), 0 when it is shown.
+short g_hidden_menu_bar = 0;
+
+// What the program changed of the System's state, given back: the menu bar (its height and its strip of the desktop)
+// and the event mask without key-up events. At the host's end, and at an early stop (StopWithAlert).
+void RestoreSystemState()
+{
+    if (g_hidden_menu_bar > 0) {
+        LMSetMBarHeight(g_hidden_menu_bar);
+        Rect bar = qd.screenBits.bounds;
+        bar.bottom = static_cast<short>(bar.top + g_hidden_menu_bar);
+        RgnHandle strip = NewRgn();
+        RectRgn(strip, &bar);
+        DiffRgn(GetGrayRgn(), strip, GetGrayRgn());
+        DisposeRgn(strip);
+        g_hidden_menu_bar = 0;
+        DrawMenuBar();
+    }
+    LMSetSysEvtMask(static_cast<short>(static_cast<int>(everyEvent) - static_cast<int>(keyUpMask)));
+}
+} // namespace
+
 MacHost::MacHost(const Options& options) : impl_(new Impl), options_(options)
 {
     constexpr int kFrameWidth = 640;
     constexpr int kFrameHeight = 480;
-    // Colour: 32-Bit QuickDraw (version 2.0 or later: direct pixel maps) and a main screen deeper than 1 bit.
-    long quickdraw = 0;
-    const bool direct_pixels = Gestalt(gestaltQuickdrawVersion, &quickdraw) == noErr && quickdraw >= 0x0200;
+    // Colour: 32-Bit QuickDraw (version 2.0 or later: direct pixel maps) and a main screen deeper than 1 bit. A Mac
+    // whose System has no Gestalt (before 6.0.4) has neither (MacSystem.cpp): never call it there.
+    const bool direct_pixels = System().quickdraw_version >= 0x0200;
     if (direct_pixels) {
         GDHandle screen = GetMainDevice();
         impl_->colour = screen && (**(**screen).gdPMap).pixelSize > 1;
@@ -1134,15 +1156,17 @@ MacHost::MacHost(const Options& options) : impl_(new Impl), options_(options)
     impl_->layout = !impl_->colour && (bounds.right - bounds.left < kFrameWidth ||
                                        bounds.bottom - bounds.top - GetMBarHeight() < kFrameHeight);
     if (impl_->layout) {
-        impl_->hidden_menu_bar = LMGetMBarHeight();
+        g_hidden_menu_bar = LMGetMBarHeight();
         Rect bar = bounds;
-        bar.bottom = static_cast<short>(bar.top + impl_->hidden_menu_bar);
+        bar.bottom = static_cast<short>(bar.top + g_hidden_menu_bar);
         RgnHandle strip = NewRgn();
         RectRgn(strip, &bar);
         UnionRgn(GetGrayRgn(), strip, GetGrayRgn());
         DisposeRgn(strip);
         LMSetMBarHeight(0);
     }
+    // A stop before the destructor runs (MacSystem.h, StopWithAlert) gives the menu bar and the key-up events back.
+    SetStopCleanup(&RestoreSystemState);
     bounds.top += GetMBarHeight();
     const int screen_width = bounds.right - bounds.left;
     const int screen_height = bounds.bottom - bounds.top;
@@ -1216,19 +1240,10 @@ MacHost::MacHost(const Options& options) : impl_(new Impl), options_(options)
 
 MacHost::~MacHost()
 {
+    SetStopCleanup(nullptr);
     if (impl_->window)
         DisposeWindow(impl_->window);
-    if (impl_->hidden_menu_bar > 0) {
-        LMSetMBarHeight(impl_->hidden_menu_bar);
-        Rect bar = qd.screenBits.bounds;
-        bar.bottom = static_cast<short>(bar.top + impl_->hidden_menu_bar);
-        RgnHandle strip = NewRgn();
-        RectRgn(strip, &bar);
-        DiffRgn(GetGrayRgn(), strip, GetGrayRgn());
-        DisposeRgn(strip);
-        DrawMenuBar();
-    }
-    LMSetSysEvtMask(static_cast<short>(static_cast<int>(everyEvent) - static_cast<int>(keyUpMask)));
+    RestoreSystemState();
     delete impl_;
 }
 

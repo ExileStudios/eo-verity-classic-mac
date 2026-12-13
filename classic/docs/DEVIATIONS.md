@@ -94,6 +94,29 @@ replaces only the parts that talk to a host operating system:
 | `compat/core/src/Paths.cpp` | HFS partial pathnames; HFS already ignores case | `mac/src/MacFiles.cpp` |
 | `compat/core/src/Thread.cpp` | not built: `mac/shim/compat/Thread.h` declares the same classes for one thread | `mac/shim/compat/Thread.h` |
 | command line and environment | the `'STR#'` 128 settings resource (line rate, data folder, test exit time, line, modem set-up, dial, handshake), then the player's `Verity Settings` text file beside the app (`docs/HARDWARE.md`) | `mac/rsrc/verity.r`, `mac/src/Settings.cpp` |
+| (SDL's own checks of the system it runs on) | `MacSystem`: what the ROM and System have, read once at start-up; the start-up check; a plain alert, never a bomb, for a Mac that can't run the game | `mac/src/MacSystem.cpp` |
+
+**Older Systems.** The 68000 build runs from System 6.0 on, and a trap a System doesn't have is never called:
+
+- `Gestalt` (trap `A1AD`) came with System 6.0.4. On 6.0.3 and earlier it is the ROM's unimplemented trap, and
+  calling it stops the Mac with a system error, ID 12 (an unimplemented trap): the 68000 build did so on every
+  System before 6.0.4, under the Finder and MultiFinder alike, just after it was opened (seen on the emulated SE with
+  System 6.0.3). The System's version now comes from `SysEnvirons` (System 4.1 on), and `Gestalt` is called only
+  where the trap table has it.
+- `PBHOpenDF` (an `_HFSDispatch` selector) is System 7's; System 6 opens files with `PBHOpen`, which on a file opens
+  its data fork too. The installer does the same.
+- Every slot of the trap table that holds the ROM's unimplemented routine is pointed, while the game runs, at a
+  handler that shows a plain alert naming the trap and quits; the slots are put back at exit and before any alert.
+  Retro68's run time stops the same way: its segment loader calls `DebugStr` when the heap has no room for a code
+  segment, and without MacsBug the routine in that slot (`_Debugger`, not the ROM's unimplemented one) also stops
+  the Mac with ID 12, "unimplemented trap". With no debugger installed the handler takes that slot too, and the
+  alert says the game ran out of memory. The guard goes in before the C++ constructors (an entry in the `.init` section, which Retro68's start-up
+  calls first), and the guard, the handlers and the alert are in Retro68's Runtime segment (the `.relocvars`
+  section), in memory from launch: a heap with no room for the 1.25 MB "Main" segment (a 2 MB Mac under the Finder)
+  stops there, before any of the game's code is loaded.
+- A partition under the `SIZE` resource's minimum (System 6's Finder without MultiFinder gives an application all
+  the memory there is, whatever `SIZE` asks), and anything the game throws (out of memory), stop with the same alert
+  saying what happened and what to do, in place of a beep and the Finder.
 
 The Line setting `tcpmodem:a.b.c.d:port` runs the modem's dialing and the link over a TCP connection to something
 that carries a modem's serial line (a modem server; in the tests, `tests/modem_sim.py`). It is how the Mac OS 9 build's

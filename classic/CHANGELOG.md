@@ -2,7 +2,20 @@
 
 EO Verity Classic Mac's version is the `VERSION` file in this folder. The CI's disk images carry it in their names.
 
-## Unreleased
+## 0.1.1
+
+A fix for the Macintosh SE, found by a tester on a real SE.
+
+- On System 6.0.3 and earlier the 68000 build stopped the Mac with a system error (ID 12, an unimplemented
+  trap) as it opened: it called `Gestalt`, which came with System 6.0.4. It now reads what the Mac has once at
+  start-up and calls nothing newer without a check; System 6 opens files without System 7's `PBHOpenDF`. A Mac that
+  can't run the game (System before 6.0, a partition under the minimum), a trap the Mac lacks, and running out of
+  memory now end in a plain alert that says why, never a bomb or a silent return to the Finder. That includes a heap
+  with no room for a code segment, which also stopped the Mac with "unimplemented trap" (Retro68's segment loader
+  calls `DebugStr`; a 2 MB Mac under the Finder did so before the first screen). The minimum partition is 3.25 MB:
+  under MultiFinder on the SE, 3.1 MB ran out of memory before the title screen.
+
+## 0.1
 
 The first version: EO Verity's own client code on Classic Mac OS.
 

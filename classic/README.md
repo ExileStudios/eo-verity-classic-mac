@@ -13,7 +13,7 @@ backend, the bridge, their tools and docs. What the project is, its status, and 
 
 | build | for | memory (the app's partition) |
 | --- | --- | --- |
-| 68000 (small memory) | the Macintosh SE, Plus, Classic and every 68k Mac, System 6 and up | 3.5 MB (3 MB at the least): 1-bit surfaces, a 1-bit data pack, a segment map |
+| 68000 (small memory) | the Macintosh SE, Plus, Classic and every 68k Mac, System 6.0 and up (4 MB: System 6) | 3.5 MB (3.25 MB at the least): 1-bit surfaces, a 1-bit data pack, a segment map |
 | 68020 | 68020, 68030 and 68040 Macs, System 7 and up, in colour | 24 MB (16 MB at the least) |
 | PowerPC | Mac OS 8 and 9 | 24 MB (16 MB at the least) |
 

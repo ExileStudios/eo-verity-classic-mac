@@ -30,7 +30,10 @@ It is an early version, played in emulators only so far.
 | Power Mac G4 | Mac OS 9.2.2 | PowerPC | **in the game**: logs in, opens a chest, walks out to the next map, talks to a quest giver, fights |
 | Macintosh SE, 4 MB | 6.0.8 | 68000 | **in the game**, in 1 bit: logs in, opens a chest, walks out to the next map, talks to a quest giver, fights |
 | Macintosh Plus, 4 MB | 6.0.8 | 68000 | **in the game**, in 1 bit: logs in, opens a chest, walks out to the next map, talks to a quest giver, fights |
-| any real Mac | | | untested |
+| Macintosh SE, 4 MB | 6.0.2, 6.0.3, 6.0.5, 6.0.8; Finder and MultiFinder | 68000 | opens to the title screen |
+| Macintosh SE, 4 MB | 7.0.1 | 68000 | does not open: the Finder says 3,328K is needed and 3,178K is free |
+| Macintosh SE, 2 MB | 6.0.8 | 68000 | does not open: an alert says it ran out of memory, and what to do |
+| any real Mac | | | untested since a tester's SE stopped at start-up ("unimplemented trap"; fixed in emulation) |
 
 ## Screenshots
 
@@ -50,7 +53,10 @@ It is an early version, played in emulators only so far.
 You need:
 
 - **A Mac**: a 68020, 68030 or 68040 Mac with System 7 or later, or a PowerPC Mac with Mac OS 8 or 9. The app asks
-  for a 24 MB partition (16 MB at the least). The 4 MB build for the SE and other 68000 Macs is not playable yet.
+  for a 24 MB partition (16 MB at the least). The 4 MB build for the SE and other 68000 Macs is not playable yet;
+  it needs System 6.0 or later and a 3,328K partition (3.25 MB), which on a 4 MB Mac means System 6. Under the
+  Finder it takes all free memory (keep the RAM cache small); under MultiFinder give it its memory size. System 7
+  leaves a 4 MB SE about 3,178K, too little: at 3,100K and 3,150K it ran out of memory before the title screen.
 - **The bridge** on a PC (Python 3.10 or newer, and pyserial for a serial port): `classic/bridge/eo_bridge.py`,
   dialed by a Hayes modem on the Mac's modem port (a phone line, or a WiFi modem), reached over a null-modem cable,
   or over the network through MacTCP or Open Transport. Or no bridge: the server directly over Open Transport or

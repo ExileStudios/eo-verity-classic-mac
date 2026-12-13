@@ -5,6 +5,7 @@
 
 #include "MacFiles.h"
 #include "MacHost.h"
+#include "MacSystem.h"
 #include "Settings.h"
 
 #include <Gestalt.h>
@@ -47,36 +48,43 @@ std::string FreeMemory()
 }
 
 #if defined(VERITY_TRACE) && !defined(__powerpc__) && !defined(__ppc__)
-void RestoreTraps();
+void RestoreSystemError();
 #endif
 
-// What escaped the game: shown on the screen, then the program ends as Verity's does (abort). A classic Mac has no
-// console to print it to.
+// What escaped the game: shown in a plain alert (a classic Mac has no console to print it to), then the program
+// ends. Test runs end as Verity's does (abort), the last lines left on the screen.
 [[noreturn]] void Terminate()
 {
     std::string what = "an unknown exception";
+    bool memory = false;
     if (const std::exception_ptr current = std::current_exception()) {
         try {
             std::rethrow_exception(current);
         } catch (const std::bad_alloc&) {
             what = "out of memory (" + FreeMemory() + ")";
+            memory = true;
         } catch (const std::exception& error) {
             what = error.what();
         } catch (...) {
         }
     }
     verity::classic::Trace("verity: stopped: " + what);
-    SysBeep(30);
 #if defined(VERITY_TRACE)
+    (void)memory;
+    SysBeep(30);
     // Test runs: the last lines stay on the screen a while for the run's screenshots (the launcher that stands in for
     // the Finder starts the app again at once).
     LONGINT until;
     Delay(20 * 60, &until);
+    verity::classic::RestoreTraps(); // abort runs no atexit functions
 #if !defined(__powerpc__) && !defined(__ppc__)
-    RestoreTraps(); // abort runs no atexit functions
-#endif
+    RestoreSystemError();
 #endif
     std::abort();
+#else
+    verity::classic::StopWithAlert("EO Verity stopped: " + what + "." +
+                                   (memory ? " " + verity::classic::MemoryAdvice() : std::string()));
+#endif
 }
 
 } // namespace
@@ -105,59 +113,24 @@ void OutOfMemory()
 }
 
 #if !defined(__powerpc__) && !defined(__ppc__)
-// Test runs on the 68k: a trap this Mac's ROM and System do not have shows its number on the screen, in place of
-// the System's "unimplemented trap" error. Every trap table slot that holds the Unimplemented routine is pointed at
-// this function for the run, and put back at exit. The Toolbox dispatcher jumps here with the caller's return
-// address on the stack, just after the trap word; for an OS trap that address is inside the dispatcher.
-std::vector<std::pair<std::uint16_t, ProcPtr>> g_patched_traps;
+// Test runs on the 68k: a system error (the ROM calls SysError itself for its own) shows its number, the stack and
+// the loaded segments on the screen in place of the bomb box: SysErrorCaught below. A trap the Mac lacks is every
+// build's (MacSystem.cpp, GuardUnimplementedTraps).
+ProcPtr g_system_error = nullptr;
 
-[[noreturn]] __attribute__((noinline)) void UnimplementedTrap()
+void RestoreSystemError()
 {
-    const auto* after = static_cast<const std::uint16_t*>(__builtin_return_address(0));
-    char text[96];
-    std::snprintf(text, sizeof text, "unimplemented trap %04X, called from %08lX", after[-1],
-                  reinterpret_cast<unsigned long>(after));
-    verity::classic::Trace(text);
-    for (;;) {
-        LONGINT until;
-        Delay(600, &until);
+    if (g_system_error) {
+        SetToolTrapAddress(g_system_error, _SysError);
+        g_system_error = nullptr;
     }
 }
 
-void RestoreTraps()
+void CatchSystemErrors()
 {
-    for (const auto& [trap, address] : g_patched_traps) {
-        if (trap >= 0xA800)
-            SetToolTrapAddress(address, trap);
-        else
-            SetOSTrapAddress(address, trap);
-    }
-    g_patched_traps.clear();
-}
-
-void CatchUnimplementedTraps()
-{
-    const ProcPtr unimplemented = GetToolTrapAddress(_Unimplemented);
-    const auto handler = reinterpret_cast<ProcPtr>(&UnimplementedTrap);
-    for (std::uint16_t index = 0; index < 0x200; ++index) { // the 68000 ROMs' table size; larger ones wrap past it
-        const auto trap = static_cast<std::uint16_t>(0xA800 + index);
-        if (trap != _Unimplemented && GetToolTrapAddress(trap) == unimplemented) {
-            g_patched_traps.emplace_back(trap, unimplemented);
-            SetToolTrapAddress(handler, trap);
-        }
-    }
-    for (std::uint16_t index = 0; index < 0x100; ++index) {
-        const auto trap = static_cast<std::uint16_t>(0xA000 + index);
-        if (GetOSTrapAddress(trap) == unimplemented) {
-            g_patched_traps.emplace_back(trap, unimplemented);
-            SetOSTrapAddress(handler, trap);
-        }
-    }
-    // And SysError (the bomb box), which the ROM calls itself for its own errors: SysErrorCaught below.
-    g_patched_traps.emplace_back(static_cast<std::uint16_t>(_SysError), GetToolTrapAddress(_SysError));
+    g_system_error = GetToolTrapAddress(_SysError);
     SetToolTrapAddress(reinterpret_cast<ProcPtr>(&SysErrorCaught), _SysError);
-    std::atexit(RestoreTraps);
-    verity::classic::Trace("traps: " + std::to_string(g_patched_traps.size()) + " unimplemented caught");
+    std::atexit(RestoreSystemError);
 }
 #endif
 } // namespace
@@ -184,9 +157,8 @@ void RestoreScreenDepth()
 // game runs, as the classic Mac's games did, and back when it ends.
 void ScreenTo256Colours()
 {
-    long quickdraw = 0;
-    if (Gestalt(gestaltQuickdrawVersion, &quickdraw) != noErr || quickdraw < gestalt32BitQD)
-        return; // HasDepth and SetDepth come with 32-Bit QuickDraw
+    if (verity::classic::System().quickdraw_version < gestalt32BitQD)
+        return; // HasDepth and SetDepth come with 32-Bit QuickDraw (and Gestalt, which says so, with System 6.0.4)
     GDHandle screen = GetMainDevice();
     const short depth = (**(**screen).gdPMap).pixelSize;
     if (depth >= 8 || HasDepth(screen, 8, kColourDevice, kColourDevice) == 0)
@@ -298,9 +270,14 @@ int main(int, char**)
     std::set_new_handler(OutOfMemory);
 #endif
     verity::classic::Trace("verity: start, " + FreeMemory());
+    // What this Mac has, read once; every trap it lacks answers with a plain alert instead of a bomb; and a Mac that
+    // can't run the program says why (MacSystem.h).
+    verity::classic::GuardUnimplementedTraps();
 #if defined(VERITY_TRACE) && !defined(__powerpc__) && !defined(__ppc__)
-    CatchUnimplementedTraps();
+    CatchSystemErrors();
 #endif
+    if (const std::string unmet = verity::classic::RequirementsUnmet(); !unmet.empty())
+        verity::classic::StopWithAlert(unmet);
 
 #if !defined(VERITY_MONO_SURFACES)
     ScreenTo256Colours();
@@ -309,11 +286,8 @@ int main(int, char**)
     verity::classic::MacHost::Options options;
     options.exit_after_ms = settings.exit_after_ms;
     verity::classic::MacHost host(options);
-    if (!host.ok()) {
-        verity::classic::Trace("verity: " + host.error());
-        SysBeep(30);
-        return 1;
-    }
+    if (!host.ok())
+        verity::classic::StopWithAlert("EO Verity could not open its window (" + host.error() + ").");
     verity::host::SetCurrent(&host);
     verity::classic::Trace("verity: window, " + FreeMemory());
 

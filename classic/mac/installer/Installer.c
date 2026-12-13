@@ -25,6 +25,7 @@ enum { kBufferSize = 16 * 1024, kMacBinaryHeader = 128 };
 
 static short g_volume;
 static long g_folder; /* the folder this program was opened in */
+static int g_system7; /* System 7 or later: PBHOpenDF is there */
 
 static void ToPascal(const char *text, Str255 out)
 {
@@ -310,7 +311,8 @@ static int JoinApp(char *buffer, Lz4Stream *stream)
         printf("\nThe app could not be made (is the disk full or locked?).\n");
         return 0;
     }
-    ok = HOpenDF(g_volume, g_folder, name, fsWrPerm, &data) == noErr ||
+    /* PBHOpenDF is System 7's; System 6 has HOpen alone. */
+    ok = (g_system7 && HOpenDF(g_volume, g_folder, name, fsWrPerm, &data) == noErr) ||
          HOpen(g_volume, g_folder, name, fsWrPerm, &data) == noErr;
     ok = ok && HOpenRF(g_volume, g_folder, name, fsWrPerm, &resource) == noErr;
     ok = ok && CopyFork(stream, data, data_length, buffer);
@@ -597,6 +599,12 @@ int main(void)
     }
     g_volume = here.ioWDVRefNum;
     g_folder = here.ioWDDirID;
+    {
+        SysEnvRec environment;
+        memset(&environment, 0, sizeof environment);
+        SysEnvirons(curSysEnvVers, &environment);
+        g_system7 = environment.systemVersion >= 0x0700;
+    }
     buffer = NewPtr(kBufferSize);
     stream.raw = (unsigned char *)NewPtr(kChunk);
     stream.packed = (unsigned char *)NewPtr(kPackedChunk);

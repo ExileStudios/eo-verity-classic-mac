@@ -66,3 +66,26 @@ resource 'STR#' (128, "Settings") {
         VERITY_HANDSHAKE
     }
 };
+
+/* The plain alert the program stops with when this Mac can't run it, or when it runs out of memory or meets a trap the
+ * Mac lacks (src/MacSystem.cpp, StopWithAlert): its text in ParamText's four strings, an OK button. Sized for the
+ * compact Macs' 512 x 342 screen; the System's stop icon (0) beside the text. */
+resource 'ALRT' (128, purgeable) {
+    {40, 16, 300, 496},
+    128,
+    {
+        OK, visible, sound1;
+        OK, visible, sound1;
+        OK, visible, sound1;
+        OK, visible, sound1
+    },
+    noAutoCenter
+};
+
+resource 'DITL' (128, purgeable) {
+    {
+        {226, 392, 246, 462}, Button { enabled, "OK" };
+        {12, 64, 218, 466}, StaticText { disabled, "^0^1^2^3" };
+        {10, 20, 42, 52}, Icon { disabled, 0 }
+    }
+};
