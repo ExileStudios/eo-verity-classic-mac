@@ -50,6 +50,10 @@ void LinkTrace([[maybe_unused]] const std::string& line)
 
 // After this many resends of one frame the bridge is taken to be gone.
 constexpr int kMaxRetries = 10;
+// Over the Mac's own TCP connection (the Line setting "tcp:"), a frame is resent only after this long unacknowledged.
+constexpr unsigned long kReliableResendSeconds = 30;
+// HELLO's flags byte (after the line's rate): the link runs over TCP end to end (LINK.md).
+constexpr unsigned char kHelloReliable = 1;
 
 struct SerialDrivers {
     std::string input = ".AIn"; // the modem port
@@ -168,6 +172,7 @@ private:
     std::string outgoing_;          // the game's bytes not yet in a frame
     std::vector<net::TransportEvent> events_;
     bool direct_ = false;           // the Line setting "direct": the game's TCP stream to the server, no bridge
+    bool reliable_ = false;         // the link runs over the Mac's own TCP connection ("tcp:"): nothing is lost
     long line_rate_ = 0;            // the modem's CONNECT rate (0: none reported, or no modem)
 };
 
@@ -183,6 +188,7 @@ bool LinkTransport::Connect(const std::string& host, int game_port)
     const bool tcp_modem = settings.line.rfind("tcpmodem:", 0) == 0;
     use_tcp_ = direct_ || tcp_modem || settings.line.rfind("tcp:", 0) == 0;
     modem_ = !direct_ && !settings.dial.empty();
+    reliable_ = use_tcp_ && !direct_ && !tcp_modem && !modem_;
     line_rate_ = 0;
     if (use_tcp_) {
         // "tcp:a.b.c.d:port" (the bridge), "tcpmodem:a.b.c.d:port" (a modem's serial line carried over TCP: a modem
@@ -328,21 +334,33 @@ void LinkTransport::StartLink()
     // Ten bits a byte on the line; the largest frame (escaping can double it) and its ACK, then half a second.
     const unsigned long frame_bits = 10UL * (2UL * (payload_ + 5UL) + 2UL + 12UL);
     resend_ticks_ = 60UL * frame_bits / static_cast<unsigned long>(baud) + 30UL;
+    if (reliable_) {
+        // Over the Mac's own TCP connection (MacTCP or Open Transport, on a network or a PPP line) no frame is lost
+        // or damaged: TCP resends for itself. The link's resends, timed for a serial line, only add copies: on a
+        // 2400 bps PPP line a frame and its ACK take about a second, as long as the resend time, so frames went
+        // twice, the copies queued behind each other, and after ten the Mac gave the bridge up. Over TCP the frames
+        // are the largest (fewer round trips on a slow line), a resend follows only a long silence, and HELLO's
+        // flags tell the bridge to do the same.
+        payload_ = EO_LINK_MAX_PAYLOAD;
+        resend_ticks_ = kReliableResendSeconds * 60UL;
+    }
     pending_.in_use = false;
     next_seq_ = 1;
     open_sent_ = false;
     last_received_ = 0;
     outgoing_.clear();
     // The line's rate after the mode: the bridge times its own resends by it (one bridge answers calls at any rate).
+    // Then the flags: a link over TCP end to end, where the bridge resends only after a long silence too.
     const unsigned long rate = static_cast<unsigned long>(baud);
-    const unsigned char hello[8] = {EO_LINK_VERSION,
+    const unsigned char hello[9] = {EO_LINK_VERSION,
                                     static_cast<unsigned char>(payload_ >> 8),
                                     static_cast<unsigned char>(payload_ & 0xFF),
                                     EO_LINK_MODE_RELAY,
                                     static_cast<unsigned char>(rate >> 24),
                                     static_cast<unsigned char>((rate >> 16) & 0xFF),
                                     static_cast<unsigned char>((rate >> 8) & 0xFF),
-                                    static_cast<unsigned char>(rate & 0xFF)};
+                                    static_cast<unsigned char>(rate & 0xFF),
+                                    reliable_ ? kHelloReliable : static_cast<unsigned char>(0)};
     state_ = State::kLinking;
     SendFrame(EO_LINK_HELLO, hello, sizeof hello);
 }

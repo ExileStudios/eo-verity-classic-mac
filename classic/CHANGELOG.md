@@ -2,6 +2,20 @@
 
 EO Verity Classic Mac's version is the `VERSION` file in this folder. The CI's disk images carry it in their names.
 
+## 0.1.2
+
+Fixes for an iMac G3 and a Macintosh SE on PPP, found by a tester on real hardware.
+
+- iMac G3: the game froze at "Loading game" after downloading new data. Downloads were written to a file named
+  `./pub/dat001.eif` in the data folder instead of the `pub` folder, and old files were never deleted, so the game
+  loaded old or missing data in place of what it had just downloaded. Paths with slashes now resolve to Mac paths for every file call, and deleting a file works.
+- iMac G3: in a window (`Fullscreen = off`) a white bar covered the top of the game and clicks landed 20 pixels off.
+  The window now shows the game's client area and clicks map to it. On a 640 x 480 screen the menu bar hides so the
+  whole frame fits, and clicks outside the game window no longer reach it.
+- Macintosh SE on PPP at 2400 bps: MacTCP sends run in the background with a 120 s timeout, and a link over TCP end
+  to end uses full-size frames without its own fast resends. The server's ping allowance still limits very slow
+  lines (see `docs/HARDWARE.md`).
+
 ## 0.1.1
 
 A fix for the Macintosh SE, found by a tester on a real SE.

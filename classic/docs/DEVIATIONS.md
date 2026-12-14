@@ -26,7 +26,12 @@ Each entry gets its exact details, and a screenshot where it shows, when it land
 2. **`MapController` sized to the loaded map** (small-memory build only). Verity's `MapController` holds twelve
    fixed 250 x 250 arrays: 1,375,272 bytes on the 68000, whatever the map. Without a smaller form the client does
    not fit 4 MB. See "Patches" below for exactly how.
-3. **Screen.** On a Mac with a 640 x 480 or larger screen, Verity's layout runs 1:1. The SE and the Plus have a
+3. **Screen.** On a Mac with a 640 x 480 or larger screen, Verity's layout runs 1:1. Where the frame doesn't fit below
+   the menu bar (a 640 x 480 screen, such as an iMac's), the menu bar is hidden while the game runs and the window
+   starts at the screen's top. Below the bar, the chat bar and status line were cut off. The window shows the game's
+   client area, as SdlHost does: in setup.ini's windowed mode (`Fullscreen=off`) that is the form below its caption
+   on Verity's 640 x 500 desktop. Shown from the frame's top, the windowed game sat under a white bar 20 pixels high
+   and every click landed 20 pixels from the pointer (an iMac G3, Dec 14). The SE and the Plus have a
    512 x 342 screen, and there the game still draws its 640 x 480 frame unchanged: same coordinates, same game-view
    logic, no gameplay changes. The host shows that frame at 1:1 pixels, in pieces laid out to fill the whole screen.
    The menu bar is hidden while the game runs and comes back at quit. Each piece is a rectangle of the frame placed
@@ -230,9 +235,16 @@ first on the include path, never by editing Verity's code:
 - `thread_local` is `static` (`classic_prelude.h`): there is no thread pointer on a classic Mac. Its two uses are a
   variable in an unnamed namespace (compat's random state) and one in a function (Blit's scratch columns), where
   the two mean the same with one thread.
-- `open`, `stat`, `fstat` (`mac/src/MacFiles.cpp`): Retro68's open asks for write access to every file, so nothing
-  opens from a CD or a locked disk. Its stat and fstat always fail, so `std::filesystem::exists` would always be
-  false. The build links its own copy of Retro68's system calls with those three renamed out of the way.
+- `open`, `stat`, `fstat`, `unlink` (`mac/src/MacFiles.cpp`): Retro68's open asks for write access to every file, so
+  nothing opens from a CD or a locked disk. Its stat and fstat always fail, so `std::filesystem::exists` would always
+  be false. Its unlink always fails, so the game's `remove` of the old map and pub files before a download did
+  nothing. The build links its own copy of Retro68's system calls with those four renamed out of the way.
+  Their paths go through `MacPath`. Verity writes downloaded maps and pub files with a `std::ofstream` on
+  `./maps/00192.emf` and `./pub/dat001.eif`, which reach `open` as they are, not through compat's `PathFopen`. HFS
+  takes `/` as part of one name, so a download went to a file named `./pub/dat001.eif` in the data folder. The game
+  had already deleted the real one, and its pub loader then looped forever looking for it. On Mac OS 9 that froze the
+  whole Mac at "loading game" (an iMac G3, Dec 14). A path with no `:` and a `/` or `\` now becomes the HFS partial
+  pathname `ResolvePath` makes.
 - `chdir`, `getcwd`, `symlink` and other calls libstdc++'s filesystem code refers to (`mac/src/PosixStubs.c`): they
   fail with `ENOSYS`. Verity never reaches them on the Mac. `mkdir` makes the folder with the File Manager.
 - Locale facet ids, PowerPC only (`mac/src/LibraryIds.c`). libstdc++ keeps each facet's `locale::id` as weak data.

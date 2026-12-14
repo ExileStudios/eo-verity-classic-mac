@@ -25,7 +25,7 @@ SLIP framing (RFC 1055): END (0xC0), the frame, END. Inside a frame, 0xC0 is sen
 
 | type | name | direction | payload |
 | --- | --- | --- | --- |
-| 1 | HELLO | Mac to bridge | link version (1), largest payload (2), mode (1: 0, relay), then optionally the line's rate in bits a second (4, big-endian: a modem's CONNECT rate; the bridge times its resends by it) |
+| 1 | HELLO | Mac to bridge | link version (1), largest payload (2), mode (1: 0, relay), then optionally the line's rate in bits a second (4, big-endian: a modem's CONNECT rate; the bridge times its resends by it), then optionally flags (1: bit 0, the link runs over TCP end to end) |
 | 2 | HELLO_OK | bridge to Mac | link version (1), largest payload (2), bridge name |
 | 3 | OPEN | Mac to bridge | connect to the bridge's server |
 | 4 | OPENED | bridge to Mac | connected |
@@ -38,6 +38,14 @@ and dropped; a frame that fails its CRC is dropped and resent after a timeout. T
 payload (64 bytes at 2400 bps, 256 at 9600, 512 above) and the timeout (about 1.1 s at 2400 bps). The bridge sends
 DATA queued behind each other in one frame, up to that payload. After eight resends it resends four times less often,
 and it gives the Mac up after 45 s without an ACK: an SE loading a map can leave the line unread for many seconds.
+
+**Over TCP end to end.** With the Line setting `tcp:` the link runs over the Mac's own TCP connection (MacTCP or
+Open Transport, on a network or a PPP line), where nothing is lost or damaged. The Mac then sends HELLO's flag
+bit 0, uses 512-byte frames whatever its `baud` setting, and both sides resend a frame only after 30 s without its
+ACK. Timed for the line rate, a 2400 bps PPP line (where a frame and its ACK take about as long as the 1.1 s resend
+time) got copies of nearly every frame. The copies queued behind each other, and after ten resends the Mac gave the
+bridge up. A WiFi modem or a modem over TCP (`tcpmodem:`) still uses the serial timing, since a serial line is part
+of its path.
 
 ## Relay
 

@@ -197,7 +197,47 @@ struct ScriptStep {
     bool locate = false;      // the step that looks it up; the steps after it with the same target reuse it
     int state = 0;            // kGame: the ScriptState waited for, and its map
     int state_arg = 0;
+    int pointer = 0;          // a ScriptPointer step: the Mac's own pointer moved, or its button posted
 };
+
+// "pointer" and "press" steps work the Mac's own mouse, not the game's events: the pointer goes to a point of the
+// window (event.x, event.y: the window's own coordinates) through the low-memory mouse globals, as a mouse driver
+// moves it, and the button is posted as the Event Manager's mouseDown and mouseUp. The game then takes them through
+// the host's own path (GetNextEvent, GlobalToLocal, ScreenToFrame), the one a player's mouse takes: a test of where
+// clicks land against what the pointer shows.
+enum ScriptPointer { kPointerNone, kPointerMove, kPointerDown, kPointerUp };
+
+void MovePointerTo(WindowPtr window, int x, int y)
+{
+    GrafPtr saved;
+    GetPort(&saved);
+    SetPort(window);
+    Point point;
+    point.h = static_cast<short>(x);
+    point.v = static_cast<short>(y);
+    LocalToGlobal(&point);
+    SetPort(saved);
+    // MTemp, RawMouse and Mouse (Inside Macintosh, the cursor's low-memory globals), then CrsrNew = CrsrCouple: the
+    // cursor task moves the pointer there at the next tick.
+    for (const std::uintptr_t global : {0x828U, 0x82CU, 0x830U}) {
+        auto* const where = reinterpret_cast<volatile short*>(global);
+        where[0] = point.v;
+        where[1] = point.h;
+    }
+    *reinterpret_cast<volatile char*>(0x8CE) = *reinterpret_cast<volatile char*>(0x8CF);
+}
+
+// The button for a "press" step. On the 68k, _PostEvent is a register-based trap that Retro68's 68000 libraries have
+// no glue for: A0 the event's kind, D0 its message.
+void PostButton(bool down)
+{
+    const short what = down ? mouseDown : mouseUp;
+#if defined(__powerpc__) || defined(__ppc__)
+    PostEvent(what, 0);
+#else
+    asm volatile("movea.w %0,%%a0\n\tmoveq #0,%%d0\n\t.short 0xA02F" : : "d"(what) : "a0", "d0", "cc", "memory");
+#endif
+}
 
 // What the waits watch: bytes from the server (ScriptNoteData) and a checksum of the shown frame (Present).
 unsigned long g_script_data = 0;
@@ -405,6 +445,21 @@ void LoadScript()
             mouse.type = host::EventType::kMouseUp;
             mouse.shift = 0;
             g_script.push_back({at + 150, mouse});
+        } else if (action == "pointer" || action == "press") {
+            ScriptStep step{at, host::Event{}};
+            step.text = action + " " + rest;
+            if (action == "pointer") {
+                if (std::sscanf(rest.c_str(), "%d %d", &step.event.x, &step.event.y) != 2)
+                    continue;
+                step.pointer = kPointerMove;
+                g_script.push_back(step);
+            } else {
+                step.pointer = kPointerDown;
+                g_script.push_back(step);
+                step.pointer = kPointerUp;
+                step.at_ms = at + 150;
+                g_script.push_back(step);
+            }
         } else if (action == "mem") {
             g_script.push_back({at, host::Event{}, true});
         } else if (action == "wait") {
@@ -692,8 +747,16 @@ struct MacHost::Impl {
     WindowPtr window = nullptr;
     int view_width = 0;
     int view_height = 0;
+    // The viewport's top left in the game's client area (the frame's middle columns on a screen narrower than it).
     int origin_x = 0;
     int origin_y = 0;
+    // The client area's top left in the frame Present is given: (0, 0) in the game's full-screen mode; windowed
+    // (setup.ini's Fullscreen=off), the form's place on Verity's 640 x 500 desktop below its 20-pixel caption, as
+    // SdlHost shows it. The window shows the client area, and mouse positions are the client area's, which is what
+    // the game takes in both modes. Shown from the frame's top instead, the windowed game came out under a white bar
+    // 20 pixels high, its bottom rows cut off and every click 20 pixels above what the pointer showed.
+    int client_x = 0;
+    int client_y = 0;
     // The window's picture as 1 bit a pixel, kept between frames: a Present copies only what changed.
     BitMap mono{};
     std::vector<unsigned char> mono_bits;
@@ -816,7 +879,7 @@ struct MacHost::Impl {
             const int x0 = piece.src_x;
             const int x1 = x0 + bytes * 8;
             int y0 = piece.src_y;
-            int y1 = std::min<int>(piece.src_y + piece.height, frame.height());
+            int y1 = std::min<int>(piece.src_y + piece.height, frame.height() - client_y);
             // A small piece off the game's screen keeps its picture, for when a window covers its part of the frame.
             if (i > 0 && phase != ScreenPhase::kGame && rows > 0 && bytes > 0 && rows * bytes <= 1024) {
                 kept.piece = piece;
@@ -856,10 +919,13 @@ struct MacHost::Impl {
         }
     }
 
-    // The frame's 565 pixels at row y, columns [x0, x1), as QuickDraw's 555 in the colour map.
+    // The client area's 565 pixels at row y, columns [x0, x1), as QuickDraw's 555 in the colour map.
     void ConvertColourRow(const gfx::PixelBuffer& frame, int y, int x0, int x1)
     {
         std::uint16_t* out = colour_bits.data() + static_cast<std::size_t>(y - origin_y) * view_width + (x0 - origin_x);
+        y += client_y;
+        x1 += client_x;
+        x0 += client_x;
         if (frame.format().bits_per_pixel == 32) {
             // A windowed display's XRGB32 (TDx_Draw::Create): blue, green, red, unused, in Verity's byte order.
             const std::uint8_t* pixel = frame.Row(y) + static_cast<std::ptrdiff_t>(x0) * 4;
@@ -914,7 +980,7 @@ struct MacHost::Impl {
         luminance_format = format;
     }
 
-    // The frame's pixels at frame row y, columns [x0, x1) (x0 a multiple of 8 from the viewport's edge), dithered
+    // The client area's pixels at row y, columns [x0, x1) (x0 a multiple of 8 from the viewport's edge), dithered
     // into the mono bitmap. Returns true when any byte changed.
     bool ConvertRow(const gfx::PixelBuffer& frame, int y, int x0, int x1)
     {
@@ -926,6 +992,9 @@ struct MacHost::Impl {
     // The same into the mono bitmap's bytes from `out` (a piece of the layout: anywhere on the screen).
     bool ConvertRowTo(const gfx::PixelBuffer& frame, int y, int x0, int x1, unsigned char* out)
     {
+        y += client_y;
+        x0 += client_x;
+        x1 += client_x;
         const int frame_width = frame.width();
         bool changed = false;
         if (frame.mono()) {
@@ -1150,12 +1219,16 @@ MacHost::MacHost(const Options& options) : impl_(new Impl), options_(options)
         impl_->colour = screen && (**(**screen).gdPMap).pixelSize > 1;
     }
     Rect bounds = qd.screenBits.bounds;
-    // A 1-bit screen too small for the frame (the compact Macs' 512 x 342) is the game's alone: the menu bar is
-    // hidden (its height 0 and its strip part of the desktop's region, given back in ~MacHost) and the frame is laid
-    // out in pieces over the whole screen (classic/ScreenLayout.h).
-    impl_->layout = !impl_->colour && (bounds.right - bounds.left < kFrameWidth ||
-                                       bounds.bottom - bounds.top - GetMBarHeight() < kFrameHeight);
-    if (impl_->layout) {
+    // A screen that can't show the whole frame below the menu bar (a 640 x 480 screen, such as an iMac's or a
+    // Macintosh II's 13-inch one, or the compact Macs' 512 x 342) is the game's alone: the menu bar is hidden (its
+    // height 0 and its strip part of the desktop's region, given back in ~MacHost) and the window starts at the top
+    // of the screen. Below the bar, a 640 x 480 screen showed the frame's top 460 rows: the chat bar and the status
+    // line were cut off. A 1-bit screen smaller than the frame also has the frame laid out in pieces over the whole
+    // screen (classic/ScreenLayout.h).
+    const int full_width = bounds.right - bounds.left;
+    const int full_height = bounds.bottom - bounds.top;
+    impl_->layout = !impl_->colour && (full_width < kFrameWidth || full_height < kFrameHeight);
+    if (full_width < kFrameWidth || full_height - GetMBarHeight() < kFrameHeight) {
         g_hidden_menu_bar = LMGetMBarHeight();
         Rect bar = bounds;
         bar.bottom = static_cast<short>(bar.top + g_hidden_menu_bar);
@@ -1442,7 +1515,8 @@ std::vector<host::Event> MacHost::PollEvents()
         case mouseDown:
         case mouseUp: {
             WindowPtr hit = nullptr;
-            if (event.what == mouseDown && FindWindow(event.where, &hit) != inContent)
+            // A press in the game's own window only (not the menu bar, the desktop, or a test run's trace window).
+            if (event.what == mouseDown && (FindWindow(event.where, &hit) != inContent || hit != impl_->window))
                 break;
             Point where = event.where;
             GlobalToLocal(&where);
@@ -1684,6 +1758,14 @@ std::vector<host::Event> MacHost::PollEvents()
 #endif
             continue;
         }
+        if (due.pointer != kPointerNone) {
+            if (due.pointer == kPointerMove)
+                MovePointerTo(impl_->window, due.event.x, due.event.y);
+            else
+                PostButton(due.pointer == kPointerDown);
+            Trace("script: " + due.text);
+            continue;
+        }
         host::Event step = due.event;
         if (due.target >= 0) {
             // Found now, where the npc is: the point (or arrow) for this step and the ones after it that share it.
@@ -1863,10 +1945,19 @@ void MacHost::Present(const gfx::PixelBuffer& frame, const gfx::Rect& area)
         impl_->BuildLuminance(frame.format());
 
     Impl& v = *impl_;
-    const int left = std::max({area.left, v.origin_x, 0});
-    const int top = std::max({area.top, v.origin_y, 0});
-    const int right = std::min({area.right, v.origin_x + v.view_width, frame.width()});
-    const int bottom = std::min({area.bottom, v.origin_y + v.view_height, frame.height()});
+    // `area` is the game's client area in the frame (legacy PresentDisplay): the whole frame full screen, the form
+    // below its caption windowed. From here on, positions are the client area's (Impl::client_x).
+    if (area.left != v.client_x || area.top != v.client_y) {
+        v.client_x = area.left;
+        v.client_y = area.top;
+        v.copy_all = true;
+    }
+    const gfx::Rect client{0, 0, std::min(area.Width(), frame.width() - area.left),
+                           std::min(area.Height(), frame.height() - area.top)};
+    const int left = std::max(v.origin_x, 0);
+    const int top = std::max(v.origin_y, 0);
+    const int right = std::min(v.origin_x + v.view_width, client.right);
+    const int bottom = std::min(v.origin_y + v.view_height, client.bottom);
     if (v.colour && !frame.mono()) {
         if (left < right && top < bottom) {
             for (int y = top; y < bottom; ++y)
@@ -1882,7 +1973,7 @@ void MacHost::Present(const gfx::PixelBuffer& frame, const gfx::Rect& area)
         return;
     }
     if (v.layout) {
-        v.PresentPieces(frame, area);
+        v.PresentPieces(frame, client);
         last_present_ms_ = static_cast<std::uint32_t>(TicksToMs(TickCount() - started));
         return;
     }

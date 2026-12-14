@@ -256,9 +256,9 @@ target_sources(VerityClassic PRIVATE src/ScreenLayout.cpp src/ScreenPhase.cpp sr
 set_source_files_properties(src/ScreenPhase.cpp src/GameMemory.cpp PROPERTIES COMPILE_OPTIONS
     "-include;${VERITY_ROOT}/compat/core/vcl/legacy_prelude.h;-DVERITY_LEGACY_STDIO")
 
-# open, stat and fstat from src/MacFiles.cpp in place of Retro68's (open asks for write access to every file; stat
-# and fstat always fail). The program links its own copy of Retro68's system calls (libretrocrt's syscalls.c.obj)
-# with those three renamed out of the way, so the C library's calls reach MacFiles.cpp's; being an object, not an
+# open, stat, fstat and unlink from src/MacFiles.cpp in place of Retro68's (open asks for write access to every file;
+# stat, fstat and unlink always fail). The program links its own copy of Retro68's system calls (libretrocrt's
+# syscalls.c.obj) with those four renamed out of the way, so the C library's calls reach MacFiles.cpp's; being an object, not an
 # archive member, it is always linked, and the toolchain's own copy never is. (The linker's --wrap does this on the
 # 68000 but not on PowerPC, whose calls go to the code symbols, ._open_r and the rest.)
 if(CMAKE_SYSTEM_NAME MATCHES Retro68 OR CMAKE_SYSTEM_NAME MATCHES RetroPPC)
@@ -270,7 +270,7 @@ if(CMAKE_SYSTEM_NAME MATCHES Retro68 OR CMAKE_SYSTEM_NAME MATCHES RetroPPC)
     execute_process(COMMAND "${_tool_prefix}ar" x "${RETROCRT}" syscalls.c.obj
         WORKING_DIRECTORY "${SYSCALLS_FOLDER}" RESULT_VARIABLE ar_result)
     set(_renames "")
-    foreach(call _open_r _stat_r _fstat_r)
+    foreach(call _open_r _stat_r _fstat_r _unlink_r)
         list(APPEND _renames --redefine-sym "${call}=_retro68${call}" --redefine-sym ".${call}=._retro68${call}")
     endforeach()
     execute_process(COMMAND "${_tool_prefix}objcopy" ${_renames} syscalls.c.obj syscalls-classic.obj

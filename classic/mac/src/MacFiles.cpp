@@ -44,6 +44,14 @@ bool CatalogInfo(const char* path, CInfoPBRec& info, Str255 name)
     return PBGetCatInfoSync(&info) == noErr;
 }
 
+// A path as the File Manager takes it. Verity's code opens some files with the C library or a std::ofstream
+// directly, not through compat's PathFopen: the downloaded map and pub files ("./maps/00192.emf", "./pub/dat001.eif"),
+// the chat log, screenshots. Those reach open() and stat() with '/' or '\' in them, which HFS takes as part of one
+// name: a downloaded map went to a file named "./maps/00192.emf" in the data folder, and the game then read the old
+// map (or, for a pub file it had just deleted, none). A path with no ':' and a '/' or '\' is the Windows or POSIX form
+// and becomes the HFS partial pathname compat::ResolvePath makes; any other is the File Manager's already.
+std::string MacPath(const char* path);
+
 } // namespace
 
 namespace compat {
@@ -94,13 +102,25 @@ int PathAccess(const char* path, int)
 
 } // namespace compat
 
+namespace {
+
+std::string MacPath(const char* path)
+{
+    const std::string text = path;
+    if (text.find(':') == std::string::npos && text.find_first_of("/\\") != std::string::npos)
+        return compat::ResolvePath(text);
+    return text;
+}
+
+} // namespace
+
 extern "C" {
 
 int _stat_r(struct _reent*, const char* path, struct stat* buffer)
 {
     CInfoPBRec info;
     Str255 name;
-    if (!CatalogInfo(path, info, name)) {
+    if (!CatalogInfo(MacPath(path).c_str(), info, name)) {
         errno = ENOENT;
         return -1;
     }
@@ -122,7 +142,7 @@ constexpr int kMacRefNumOffset = 10;
 int _open_r(struct _reent*, const char* path, int flags, int)
 {
     Str255 name;
-    ToPascal(path, name);
+    ToPascal(MacPath(path), name);
     SInt8 permission = fsRdPerm;
     switch (flags & O_ACCMODE) {
     case O_WRONLY:
@@ -183,6 +203,19 @@ int _fstat_r(struct _reent*, int fd, struct stat* buffer)
     buffer->st_nlink = 1;
     buffer->st_blksize = 1024; // newlib's stdio sizes its buffers from this
     return 0;
+}
+
+// unlink() (remove() on a file): Retro68's always fails, so the game's deletes did nothing: the old map and pub
+// files it deletes before a download stayed. HDelete deletes a file, or an empty folder.
+int _unlink_r(struct _reent*, const char* path)
+{
+    Str255 name;
+    ToPascal(MacPath(path), name);
+    const OSErr error = HDelete(0, 0, name);
+    if (error == noErr)
+        return 0;
+    errno = error == fnfErr || error == dirNFErr ? ENOENT : EACCES;
+    return -1;
 }
 
 } // extern "C"

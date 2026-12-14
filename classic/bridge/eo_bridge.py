@@ -40,6 +40,8 @@ import mac_port  # noqa: E402
 
 BRIDGE_NAME = b"EO Verity Classic Mac bridge 0.3"
 FRAME_OVERHEAD = 7  # END, type, seq, ack, CRC (2), END: the link's cost per frame before escaping
+# How long a probe of a Mac on a link over TCP end to end may take before a new connection takes the line.
+RELIABLE_PROBE_SECONDS = 20.0
 
 
 def clock() -> float:
@@ -141,7 +143,14 @@ class Bridge:
             if len(frame.payload) >= 8:
                 rate = struct.unpack(">I", frame.payload[4:8])[0] or self.args.baud
             self.link.resend_seconds = eo_link.resend_seconds_for(rate)
-            self.log(f"link up: frames up to {self.link.max_payload} bytes, line {rate} bps")
+            # The flags after the rate: a Mac on its own TCP connection (MacTCP or Open Transport, its "tcp:" line)
+            # loses nothing, so frames are resent only after a long silence. Timed for the rate, a 2400 bps PPP line
+            # got a copy of nearly every frame, and the copies held up the frames behind them.
+            reliable = len(frame.payload) >= 9 and bool(frame.payload[8] & eo_link.HELLO_RELIABLE)
+            if reliable:
+                self.link.resend_seconds = eo_link.RELIABLE_RESEND_SECONDS
+            self.log(f"link up: frames up to {self.link.max_payload} bytes, line {rate} bps"
+                     + (", over TCP end to end" if reliable else ""))
             self.link.send(eo_link.HELLO_OK, bytes((eo_link.LINK_VERSION,)) +
                            struct.pack(">H", eo_link.MAX_PAYLOAD) + BRIDGE_NAME)
         elif frame.type == eo_link.OPEN:
@@ -176,7 +185,10 @@ class Bridge:
             self.mac_connected()  # a cable stays up: the next HELLO starts the Mac's next session
 
     def probe_window(self) -> float:
-        """How long a probe of the Mac may take: its frame's resend schedule twice over, and a margin."""
+        """How long a probe of the Mac may take: its frame's resend schedule twice over, and a margin (on a link over
+        TCP end to end, where resends are rare, the time a slow line's round trip can take)."""
+        if self.link.resend_seconds >= eo_link.RELIABLE_RESEND_SECONDS:
+            return RELIABLE_PROBE_SECONDS
         return max(3.0, 2 * self.link.resend_seconds + 0.5)
 
     def probe(self) -> None:

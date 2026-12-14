@@ -21,6 +21,10 @@ TYPE_NAMES = {HELLO: "HELLO", HELLO_OK: "HELLO_OK", OPEN: "OPEN", OPENED: "OPENE
 
 RESEND_SECONDS = 1.5
 MAX_RETRIES = 8
+# HELLO's flags byte (after the line's rate): the Mac's link runs over TCP end to end, where nothing is lost.
+HELLO_RELIABLE = 1
+# There a frame is resent only after this long without its ACK (the Mac's kReliableResendSeconds).
+RELIABLE_RESEND_SECONDS = 30.0
 # A Mac that has not acknowledged for this long is gone. A slow one (an SE loading a map) can leave the line unread
 # for many seconds and then carry on; the server itself drops a player after two unanswered pings, 20 to 40 s.
 GIVE_UP_SECONDS = 45.0

@@ -135,6 +135,20 @@ to the server itself, as on Windows: set `line` to `direct:` and the server's do
 `direct:203.0.113.5:8078`. No bridge and no link run; the game's bytes go over TCP unchanged. MacTCP takes a dotted
 address only: the app does no name lookup.
 
+## Slow lines (PPP at 2400 bps)
+
+MacTCP or Open Transport over PPP on a slow modem works with `tcp:` (the bridge, see LINK.md, "Over TCP end to end")
+and `direct:`. Over `direct:` the app's sends are asynchronous (the game never waits for the server's
+acknowledgement), and MacTCP aborts the connection only after 120 s without an acknowledgement. Behind a download
+that fills the 16 KB receive window, one comes after about 75 s at 2400 bps.
+
+The game server has its own limit, which the client can't change. It pings every player and drops one that doesn't
+answer in time: EO Verity pings every 20 s and drops a player who has answered neither of the last two. A ping goes
+out behind whatever the server has already queued for that player. At 2400 bps (about 220 bytes a second), a map or
+pub file larger than about 8 KB holds it back past that limit (the item file is 34 KB, about 2.5 minutes). On a slow
+line, use a disk whose maps and pub files match the server's, so nothing has to be downloaded, or a server whose
+ping allowance covers the line.
+
 ## The game server
 
 The bridge connects to one game server, the one given in `--server`, and nothing else: it is not an open proxy. It
