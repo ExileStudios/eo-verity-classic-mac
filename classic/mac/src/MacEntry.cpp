@@ -16,8 +16,10 @@
 #include <Resources.h>
 #include <Sound.h>
 
+#include <classic/GameClock.h>
 #include <classic/LowResource.h>
 #include <compat/Paths.h>
+#include <compat/SysUtils.h>
 
 #include <verity/text/FontLibrary.h>
 
@@ -37,7 +39,26 @@ extern "C" void SysErrorCaught(); // the asm below
 extern "C" void VerityReserveTake(long bytes); // src/MacMalloc.c
 #endif
 
+namespace classic {
+GameClock game_clock;
+}
+
 namespace {
+
+// Retro68's gettimeofday advances about 10 ms per 60 Hz tick, then jumps at each whole second.
+void LocalClock(int& year, int& month, int& day, int& hour, int& minute, int& second, int& millisecond)
+{
+    const auto time = classic::game_clock.Read(verity::host::Current());
+    DateTimeRec date;
+    SecondsToDate(time.seconds, &date);
+    year = date.year;
+    month = date.month;
+    day = date.day;
+    hour = date.hour;
+    minute = date.minute;
+    second = date.second;
+    millisecond = time.milliseconds;
+}
 
 // The faces the asset step took from GDI (SEMANTICS.md #18), inside the data folder.
 constexpr const char* kFontFolder = "verity/fonts";
@@ -322,6 +343,7 @@ int main(int, char**)
     if (!host.ok())
         verity::classic::StopWithAlert("EO Verity could not open its window (" + host.error() + ").");
     verity::host::SetCurrent(&host);
+    classic::game_clock.start_seconds = LMGetTime();
     verity::classic::Trace("verity: window, " + FreeMemory());
     if (::classic::LowResource()) {
         verity::classic::Trace("verity: low resource mode");
@@ -349,7 +371,9 @@ int main(int, char**)
     verity::classic::Trace("verity: " + std::to_string(fonts) + " fonts, " + FreeMemory());
 
     char command_line[] = "";
+    Sysutils::SetLocalClock(LocalClock);
     const int result = WinMain(nullptr, nullptr, command_line, SW_SHOWNORMAL);
+    Sysutils::SetLocalClock(nullptr);
     verity::classic::Trace("verity: exit " + std::to_string(result) + " after " +
                            std::to_string(host.frames_presented()) + " frames");
 #if defined(VERITY_TRACE)

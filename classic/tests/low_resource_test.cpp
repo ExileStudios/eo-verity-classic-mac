@@ -1,12 +1,49 @@
 #include <classic/LowResource.h>
+#include <classic/GameClock.h>
 
 #include "../mac/src/Settings.h"
 
 #include <cassert>
 #include <vector>
 
+classic::GameClock classic::game_clock;
+
+namespace {
+
+void ReplayedActions()
+{
+    struct Host {
+        std::uint64_t elapsed = 1450;
+        std::uint64_t NowMs() const { return elapsed; }
+    } host;
+    using namespace classic;
+    game_clock.start_seconds = 86399;
+    const auto now = [&] {
+        const auto time = game_clock.Read(host);
+        return time.seconds * 1000 + time.milliseconds;
+    };
+    const auto wall = now();
+    {
+        const TimerTime first(960);
+        const auto before = now();
+        assert(before == wall - 490);
+        {
+            const TimerTime next(1440);
+            assert(now() - before == 480);
+            assert(game_clock.Read(host).seconds == 86400);
+        }
+        assert(now() == before);
+    }
+    assert(now() == wall);
+    host.elapsed += 17;
+    assert(now() == wall + 17);
+}
+
+} // namespace
+
 int main()
 {
+    ReplayedActions();
     using namespace classic;
     constexpr unsigned long mb = 1024 * 1024;
     assert(NeedsLowResource(8000000, 4 * mb, 3328 * 1024, true));
