@@ -24,7 +24,7 @@
 
 #include <classic/MapCull.h>
 #include <classic/MapLoads.h>
-#include <classic/LowResource.h>
+#include <classic/RenderBudget.h>
 #include <classic/ScreenLayout.h>
 #if defined(VERITY_TRACE)
 #include <cctype>
@@ -1446,19 +1446,6 @@ std::vector<host::Event> MacHost::PollEvents()
         if (FreeMem() < kLowMemory)
             free_idle(kLowMemory);
     }
-    // The map's queued graphics, for up to 10 ticks each poll while 112 KB or more is free (GameMemory.cpp): a map
-    // just entered, or a scroll's new strip, fills in within seconds instead of half a minute. From 48 KB, with map
-    // loads not held, the ground's tiles only: they are small, and at one every fourth pass a walk into new ground
-    // showed black for many seconds.
-    if (FreeMem() >= 112L * 1024) {
-        const unsigned long until = TickCount() + 10;
-        while (TickCount() < until && LoadQueuedGraphics(1) > 0) {
-        }
-    } else if (FreeMem() >= 48L * 1024 && !::classic::MapLoadsHeld()) {
-        const unsigned long until = TickCount() + 10;
-        while (TickCount() < until && FreeMem() >= 48L * 1024 && LoadQueuedGround(1) > 0) {
-        }
-    }
 #endif
 #if defined(VERITY_MONO_SURFACES) && defined(VERITY_UNLOAD_SEGMENTS)
     // The small-memory build: every two seconds, the code segments Segments.cpp may unload, when not running, become
@@ -2168,11 +2155,32 @@ int MacHost::AskMessage(const std::string& title, const std::string& text, const
 
 namespace classic {
 
+std::uint32_t ResourceTicks()
+{
+    return TickCount();
+}
+
+#if defined(VERITY_MONO_SURFACES)
+static unsigned long loads_started;
+
+void LoadPendingMapGraphics()
+{
+    loads_started = TickCount();
+    while (!MapLoadsHeld()) {
+        if (FreeMem() < 48L * 1024)
+            break;
+        if (!verity::classic::LoadOneGraphic(FreeMem() >= 112L * 1024))
+            break;
+        mac_tcp_prefetch();
+    }
+}
+#endif
+
 bool MapLoadsHeld()
 {
 #if defined(VERITY_MONO_SURFACES)
     constexpr long kNearlyFull = 24L * 1024;
-    return verity::classic::g_cushion == nullptr || FreeMem() < kNearlyFull;
+    return TickCount() - loads_started >= 2 || verity::classic::g_cushion == nullptr || FreeMem() < kNearlyFull;
 #else
     return false;
 #endif

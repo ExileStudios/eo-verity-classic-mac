@@ -34,10 +34,7 @@ bool ReleaseMapGraphics(bool ground);
 // The map graphics no frame drew in the last `idle` age passes or more (the least recently drawn; a graphic in the
 // game's draw range, on the screen or next to it, is drawn every pass and never idle): how many were freed.
 int PurgeIdleGraphics(int idle);
-// The map's loading queues drained `rounds` rounds of one per layer (GameMemory.cpp): how many graphics were loaded.
-int LoadQueuedGraphics(int rounds);
-// The same for the ground's tiles only (small), while memory is too short for the rest.
-int LoadQueuedGround(int rounds);
+bool LoadOneGraphic(bool include_objects);
 
 // A connection notice at the window's bottom left. Zero seconds keeps it until replaced or cleared.
 void ShowLineNotice(const std::string& text, unsigned seconds = 8);
