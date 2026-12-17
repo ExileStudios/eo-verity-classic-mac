@@ -91,6 +91,30 @@ void RestoreSystemError();
 
 #if defined(VERITY_TRACE)
 namespace {
+#if !defined(__powerpc__) && !defined(__ppc__)
+struct StartupHeap {
+    long bytes;
+    long headroom;
+    long free;
+};
+
+StartupHeap ReadStartupHeap()
+{
+    const THz zone = LMGetApplZone();
+    const auto end = reinterpret_cast<std::intptr_t>(zone->bkLim);
+    return {end - reinterpret_cast<std::intptr_t>(zone), reinterpret_cast<std::intptr_t>(LMGetApplLimit()) - end,
+            zone->zcbFree};
+}
+
+void TraceStartupHeap(const char* stage, const StartupHeap& heap)
+{
+    char text[120];
+    std::snprintf(text, sizeof text, "heap %s: %ld bytes, %ld free, %ld below application limit", stage, heap.bytes,
+                  heap.free, heap.headroom);
+    verity::classic::Trace(text);
+}
+#endif
+
 // Test runs: the heap's state when a request fails, before std::bad_alloc unwinds anything. A heap with nothing
 // left has no room for the trace's own strings either: a reserve made at start-up is let go first, after the heap
 // is measured.
@@ -250,6 +274,9 @@ extern "C" void* __wrap_calloc(std::size_t count, std::size_t size)
 
 int main(int, char**)
 {
+#if defined(VERITY_TRACE) && !defined(__powerpc__) && !defined(__ppc__)
+    const StartupHeap initial_heap = ReadStartupHeap();
+#endif
 #if !defined(__powerpc__) && !defined(__ppc__)
     // A 68000 Mac gives an application 8 KB of stack; C++ exception unwinding alone takes several KB. 32 KB, taken
     // from the heap's end before it grows (on the SE, start-up stopped with "stack collision with heap" with 8).
@@ -257,6 +284,9 @@ int main(int, char**)
 #endif
     // The whole partition for the heap, and master pointers for the handles the Toolbox makes.
     MaxApplZone();
+#if defined(VERITY_TRACE) && !defined(__powerpc__) && !defined(__ppc__)
+    const StartupHeap expanded_heap = ReadStartupHeap();
+#endif
     for (int i = 0; i < 16; ++i)
         MoreMasters();
 #if defined(VERITY_POOLED_MALLOC)
@@ -274,6 +304,8 @@ int main(int, char**)
     // can't run the program says why (MacSystem.h).
     verity::classic::GuardUnimplementedTraps();
 #if defined(VERITY_TRACE) && !defined(__powerpc__) && !defined(__ppc__)
+    TraceStartupHeap("on entry", initial_heap);
+    TraceStartupHeap("after MaxApplZone", expanded_heap);
     CatchSystemErrors();
 #endif
     if (const std::string unmet = verity::classic::RequirementsUnmet(); !unmet.empty())

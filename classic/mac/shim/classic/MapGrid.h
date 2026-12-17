@@ -45,6 +45,18 @@ public:
     Row operator[](int x) { return Row(this, x); }
     Row operator[](int x) const { return Row(const_cast<MapGrid*>(this), x); }
 
+    void Clear()
+    {
+        delete[] cells_;
+        cells_ = nullptr;
+        rows_ = cols_ = 0;
+        pending_ = -1;
+        common_ = T();
+        marked_ = 0;
+        std::vector<unsigned char>().swap(marks_);
+        others_.clear();
+    }
+
     // The bytes the layer holds now (the status line's memory figure).
     long StoredBytes() const
     {
@@ -55,6 +67,9 @@ public:
 private:
     T& At(int x, int y)
     {
+        if (pending_ < 0 && static_cast<unsigned>(x) < static_cast<unsigned>(rows_) &&
+            static_cast<unsigned>(y) < static_cast<unsigned>(cols_) && rows_ == *width_ + 1 && cols_ == *height_ + 1)
+            return cells_[Times(x, cols_) + y];
         Settle();
         // An index past a row's end reaches the next row, as in the array: the 68000 divides only then.
         if (y < 0 || y >= N) {
