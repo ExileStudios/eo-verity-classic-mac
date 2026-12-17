@@ -19,6 +19,7 @@
 // The link layer is link/eo_link.c (framing and CRC) and link/mac_serial.c (the Serial Driver); the reliability here
 // is stop-and-wait: one sequenced frame in flight each way, resent until acknowledged.
 #include <verity/net/Transport.h>
+#include <classic/LowResource.h>
 
 #include "MacHost.h"
 #include "MacTcp.h"
@@ -138,7 +139,7 @@ private:
         unsigned char encoded[EO_LINK_MAX_ENCODED];
     };
 
-    void ClosePort();
+    void ClosePort(bool flush_writes = false);
     void StartModem();
     void StartLink();
     void Fail(int error_code);
@@ -181,6 +182,7 @@ bool LinkTransport::Connect(const std::string& host, int game_port)
     // The bridge dials only the one server it was started with: the host and port the game asks for are the
     // bridge's to choose, as the original's were the setup's. In direct mode they are the server's.
     ClosePort();
+    events_.clear();
     const Settings& settings = LineSettings();
     const long baud = settings.baud;
     int opened;
@@ -219,7 +221,7 @@ bool LinkTransport::Connect(const std::string& host, int game_port)
     }
     if (opened != 0) {
         if (use_tcp_)
-            mac_tcp_close(&tcp_);
+            mac_tcp_close(&tcp_, false);
         net::TransportEvent error(net::TransportEvent::Type::kError);
         error.error_code = net::kWsaConnectionRefused;
         error.during_connect = true;
@@ -375,10 +377,11 @@ void LinkTransport::Close()
             eo_link_encode(EO_LINK_CLOSED, next_seq_, last_received_, reason, sizeof reason - 1, encoded);
         Write(encoded, length);
     }
-    ClosePort();
+    ClosePort(true);
+    events_.clear();
 }
 
-void LinkTransport::ClosePort()
+void LinkTransport::ClosePort(bool flush_writes)
 {
     if (line_open_ && modem_ && state_ != State::kDialing) { // kDialing: the TCP connection to the modem isn't up
         modem_ = false; // once: a failed write in HangUp comes back here
@@ -386,8 +389,7 @@ void LinkTransport::ClosePort()
     }
     if (port_.is_open)
         mac_serial_close(&port_);
-    if (tcp_.stream != 0)
-        mac_tcp_close(&tcp_);
+    mac_tcp_close(&tcp_, flush_writes);
     line_open_ = false;
     state_ = State::kIdle;
     pending_.in_use = false;
@@ -523,6 +525,7 @@ int LinkTransport::Send(const std::string& bytes)
 
 std::vector<net::TransportEvent> LinkTransport::Poll()
 {
+    mac_tcp_service();
     if (state_ == State::kModem) {
         PollModem();
         std::vector<net::TransportEvent> events;
@@ -553,7 +556,10 @@ std::vector<net::TransportEvent> LinkTransport::Poll()
         // The game's bytes straight from the server: no link, no frames.
         unsigned char bytes[512];
         long count = 0;
-        while (line_open_ && (count = io_.read(io_.context, bytes, sizeof bytes)) > 0) {
+        const int chunks_per_poll = ::classic::LowResource() ? 8 : 4;
+        for (int chunks = 0;
+             chunks < chunks_per_poll && line_open_ && (count = io_.read(io_.context, bytes, sizeof bytes)) > 0;
+             ++chunks) {
             net::TransportEvent data(net::TransportEvent::Type::kData);
             data.bytes.assign(reinterpret_cast<const char*>(bytes), static_cast<std::size_t>(count));
             events_.push_back(std::move(data));
@@ -569,8 +575,9 @@ std::vector<net::TransportEvent> LinkTransport::Poll()
     }
     if (line_open_) {
         unsigned char bytes[256];
-        long count;
-        while (line_open_ && (count = io_.read(io_.context, bytes, sizeof bytes)) > 0) {
+        long count = 0;
+        for (int chunks = 0; chunks < 8 && line_open_ && (count = io_.read(io_.context, bytes, sizeof bytes)) > 0;
+             ++chunks) {
             for (long i = 0; i < count && line_open_; ++i)
                 if (eo_link_decode_byte(&decoder_, bytes[i], &frame_))
                     Handle(frame_);

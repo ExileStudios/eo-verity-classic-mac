@@ -6,10 +6,13 @@
  */
 #include "MacTcp.h"
 
+#ifndef VERITY_MACTCP_TEST
 #include <Devices.h>
 #include <Memory.h>
 #include <OSUtils.h>
 #include <Events.h>
+#include <Windows.h>
+#endif
 
 #include <string.h>
 
@@ -19,28 +22,19 @@ enum {
     kTcpActiveOpen = 32,
     kTcpSend = 34,
     kTcpReceive = 37,
-    kTcpAbort = 39,
     kTcpStatus = 40,
     kTcpRelease = 42
 };
 
-/* MacTCP's "a call still running" ioResult, and its stream states (TCPStatus's connectionState). */
-enum { kInProgress = 1 };
-enum { kStateEstablished = 8 };
-
-/* The receive buffer MacTCP keeps for the stream: its guide's minimum is 4 KB; a map's worth of packets fits in 16. */
+enum { kInProgress = 1, kStateEstablished = 8, kInvalidStream = -23010, kCommandTimeout = -23016 };
+#if defined(VERITY_MONO_SURFACES)
+enum { kReceiveBufferSize = 4096 }; /* At PPP speeds, a 4 KiB window is ample. */
+#else
 enum { kReceiveBufferSize = 16384 };
-
-/* How long data the Mac sent may wait for the peer's acknowledgement before MacTCP aborts the connection (the ULP
- * timeout), in seconds. The acknowledgement comes back behind whatever the server has already sent and the line
- * has not yet carried: up to the receive window, 16 KB, which at 2400 bps (about 220 bytes a second over PPP) is
- * about 75 s. With 30 s, a Mac on a 2400 bps PPP line lost the connection whenever the server sent it more than
- * about 6 KB at once. */
+#endif
+enum { kReadSize = 512, kSendSize = 4096 };
+/* A PPP download can hold a send's ACK well past the connection establishment deadline. */
 enum { kUlpTimeoutSeconds = 120 };
-/* The open's own time limit: the server answers a connection at once. */
-enum { kOpenTimeoutSeconds = 30 };
-/* The most bytes one TCPSend carries (its WDS entry's length is 16 bits). */
-enum { kLargestSend = 16384 };
 
 #pragma pack(push, 2)
 
@@ -147,244 +141,314 @@ typedef struct TcpParamBlock {
     } params;
 } TcpParamBlock;
 
-/* An asynchronous TCPSend: its parameter block and the WDS it points to, which MacTCP reads until it completes. */
-typedef struct SendBlock {
-    TcpParamBlock pb;
-    WdsEntry wds[2];
-} SendBlock;
-
 #pragma pack(pop)
 
-static void prepare(TcpParamBlock *pb, const MacTcpConnection *connection, short code)
+#ifndef VERITY_MACTCP_TEST
+_Static_assert(offsetof(TcpParamBlock, io_result) == 16 && offsetof(TcpParamBlock, cs_code) == 26 &&
+                   offsetof(TcpParamBlock, stream) == 28 && offsetof(TcpParamBlock, params) == 32,
+               "MacTCP parameter block layout");
+#endif
+
+struct MacTcpState {
+    short driver;
+    unsigned long stream;
+    unsigned long open_address;
+    unsigned short open_port;
+    unsigned long open_started;
+    unsigned long empty_at;
+    unsigned long release_at;
+    unsigned long retired_at;
+    int is_open;
+    int read_pending;
+    int release_issued;
+    int flush_writes;
+    short error;
+    unsigned short send_begin;
+    unsigned short send_count;
+    unsigned short send_pending;
+    unsigned short read_offset;
+    unsigned short read_count;
+    TcpParamBlock lifecycle;
+    TcpParamBlock release;
+    TcpParamBlock read;
+    TcpParamBlock send;
+    WdsEntry wds[3];
+    unsigned char receive_buffer[kReceiveBufferSize];
+    unsigned char read_buffer[kReadSize];
+    unsigned char send_buffer[kSendSize];
+};
+
+/* The classic client uses one TCP stream. Keep a retired stream until MacTCP has returned every pending call. */
+static MacTcpState *retired;
+static MacTcpConnection *active;
+static void pump_send(MacTcpState *state);
+
+static void prepare(TcpParamBlock *pb, const MacTcpState *state, short code)
 {
     memset(pb, 0, sizeof *pb);
-    pb->io_crefnum = connection->driver;
+    pb->io_crefnum = state->driver;
     pb->cs_code = code;
-    pb->stream = connection->stream;
+    pb->stream = state->stream;
 }
 
-static OSErr control(TcpParamBlock *pb)
+static void start(TcpParamBlock *pb)
 {
-    return PBControlSync((ParmBlkPtr)pb);
+    const OSErr error = PBControlAsync((ParmBlkPtr)pb);
+    if (error < 0 && pb->io_result == noErr)
+        pb->io_result = error;
+}
+
+void mac_tcp_service(void)
+{
+    MacTcpState *state = retired;
+    if (state == NULL)
+        return;
+    if (state->flush_writes && TickCount() - state->retired_at < 30) {
+        pump_send(state);
+        if (state->send_count != 0 && state->error == noErr)
+            return;
+    }
+    state->flush_writes = 0;
+    if (state->lifecycle.cs_code == kTcpCreate) {
+        if (state->lifecycle.io_result == kInProgress)
+            return;
+        if (state->lifecycle.io_result == noErr)
+            state->stream = state->lifecycle.stream;
+    }
+    if (state->stream != 0) {
+        if (!state->release_issued ||
+            (state->release.io_result < 0 && state->release.io_result != kInvalidStream &&
+             TickCount() - state->release_at >= 60)) {
+            state->release_issued = 1;
+            state->release_at = TickCount();
+            prepare(&state->release, state, kTcpRelease);
+            start(&state->release);
+        }
+        if ((state->release.io_result != noErr && state->release.io_result != kInvalidStream) ||
+            state->lifecycle.io_result == kInProgress ||
+            state->read.io_result == kInProgress || state->send.io_result == kInProgress)
+            return;
+    }
+    DisposePtr((Ptr)state);
+    retired = NULL;
+}
+
+short mac_tcp_shutdown(void)
+{
+    const unsigned long begin = TickCount();
+    if (active != NULL)
+        mac_tcp_close(active, 0);
+    while (retired != NULL) {
+        mac_tcp_service();
+        if (retired == NULL)
+            break;
+        if (TickCount() - begin >= 30)
+            return retired->release.io_result < 0 ? retired->release.io_result : kCommandTimeout;
+        SystemTask();
+    }
+    return noErr;
 }
 
 short mac_tcp_open(MacTcpConnection *connection, unsigned long address, unsigned short port)
 {
-    TcpParamBlock pb;
-    TcpParamBlock *open;
+    const unsigned char ipp[] = {4, '.', 'I', 'P', 'P'};
+    MacTcpState *state;
+    short driver;
     OSErr error;
-
-    memset(connection, 0, sizeof *connection);
-    error = OpenDriver("\p.IPP", &connection->driver);
+    mac_tcp_service();
+    if (retired != NULL || active != NULL)
+        return fBsyErr;
+    error = OpenDriver(ipp, &driver);
     if (error != noErr)
         return error;
-    connection->receive_buffer = NewPtr(kReceiveBufferSize);
-    if (connection->receive_buffer == NULL)
+    /* No callbacks into the app. If the driver stalls during quit, it can still own this nonrelocatable block. */
+    state = (MacTcpState *)NewPtrSysClear(sizeof *state);
+    if (state == NULL)
         return memFullErr;
-    prepare(&pb, connection, kTcpCreate);
-    pb.params.create.receive_buffer = connection->receive_buffer;
-    pb.params.create.receive_buffer_length = kReceiveBufferSize;
-    error = control(&pb);
-    if (error != noErr) {
-        DisposePtr(connection->receive_buffer);
-        connection->receive_buffer = NULL;
-        return error;
-    }
-    connection->stream = pb.stream;
-    /* The open runs asynchronously, so the game keeps drawing while it connects. */
-    open = (TcpParamBlock *)NewPtrClear(sizeof *open);
-    if (open == NULL) {
-        mac_tcp_close(connection);
-        return memFullErr;
-    }
-    prepare(open, connection, kTcpActiveOpen);
-    open->params.open.remote_host = address;
-    open->params.open.remote_port = port;
-    open->params.open.ulp_timeout_value = kUlpTimeoutSeconds; /* the connection's, for every send after */
-    open->params.open.command_timeout_value = kOpenTimeoutSeconds;
-    open->params.open.validity_flags = (SInt8)0xC0; /* the timeout value and action given */
-    open->params.open.ulp_timeout_action = 1;       /* abort when it runs out */
-    connection->open_block = open;
-    error = PBControlAsync((ParmBlkPtr)open);
-    if (error != noErr) {
-        mac_tcp_close(connection);
-        return error;
-    }
+    connection->state = state;
+    active = connection;
+    state->driver = driver;
+    state->open_started = TickCount();
+    state->open_address = address;
+    state->open_port = port;
+    prepare(&state->lifecycle, state, kTcpCreate);
+    state->lifecycle.params.create.receive_buffer = (Ptr)state->receive_buffer;
+    state->lifecycle.params.create.receive_buffer_length = kReceiveBufferSize;
+    start(&state->lifecycle);
     return noErr;
 }
 
 short mac_tcp_poll_open(MacTcpConnection *connection)
 {
-    TcpParamBlock *open = (TcpParamBlock *)connection->open_block;
+    MacTcpState *state = connection->state;
+    TcpParamBlock *pb;
     short result;
-
-    if (connection->is_open)
-        return 1;
-    if (open == NULL)
+    if (state == NULL)
         return -1;
-    result = open->io_result;
+    if (state->is_open)
+        return 1;
+    pb = &state->lifecycle;
+    result = pb->io_result;
     if (result == kInProgress)
-        return 0;
-    DisposePtr((Ptr)open);
-    connection->open_block = NULL;
+        return TickCount() - state->open_started >= kMacTcpOpenSeconds * 60UL ? kCommandTimeout : 0;
     if (result != noErr)
         return result < 0 ? result : -1;
-    connection->is_open = 1;
+    if (pb->cs_code == kTcpCreate) {
+        state->stream = pb->stream;
+        if (!state->stream)
+            return -1;
+        prepare(pb, state, kTcpActiveOpen);
+        pb->params.open.remote_host = state->open_address;
+        pb->params.open.remote_port = state->open_port;
+        pb->params.open.command_timeout_value = kMacTcpOpenSeconds;
+        pb->params.open.ulp_timeout_value = kUlpTimeoutSeconds;
+        pb->params.open.validity_flags = (SInt8)0xC0; /* the timeout value and action given */
+        pb->params.open.ulp_timeout_action = 1; /* abort when it runs out */
+        start(pb);
+        return 0;
+    }
+    state->is_open = 1;
+    state->empty_at = TickCount() - 1;
     return 1;
 }
 
-void mac_tcp_close(MacTcpConnection *connection)
+void mac_tcp_close(MacTcpConnection *connection, int flush_writes)
 {
-    TcpParamBlock pb;
-
-    if (connection->stream != 0) {
-        /* Abort, not Close: the link has said its goodbye in its own protocol, and Close would wait for the peer. */
-        prepare(&pb, connection, kTcpAbort);
-        control(&pb);
-        if (connection->open_block != NULL) {
-            /* The abort ends the open too; its block is the driver's until then. */
-            while (((TcpParamBlock *)connection->open_block)->io_result == kInProgress) {
-            }
-            DisposePtr((Ptr)connection->open_block);
-            connection->open_block = NULL;
-        }
-        if (connection->send_block != NULL) {
-            /* And the send in flight: its block and bytes are the driver's until it completes. */
-            while (((SendBlock *)connection->send_block)->pb.io_result == kInProgress) {
-            }
-            DisposePtr((Ptr)connection->send_block);
-            connection->send_block = NULL;
-        }
-        prepare(&pb, connection, kTcpRelease);
-        control(&pb);
-        connection->stream = 0;
+    if (connection->state != NULL) {
+        /* Release aborts outstanding I/O. The blocks stay fixed until release AND their own calls complete. */
+        retired = connection->state;
+        retired->flush_writes = flush_writes && retired->is_open;
+        retired->retired_at = TickCount();
+        connection->state = NULL;
+        active = NULL;
+        mac_tcp_service();
     }
-    if (connection->receive_buffer != NULL) {
-        DisposePtr(connection->receive_buffer);
-        connection->receive_buffer = NULL;
-    }
-    if (connection->sending != NULL) {
-        DisposePtr(connection->sending);
-        connection->sending = NULL;
-    }
-    if (connection->queued != NULL) {
-        DisposePtr(connection->queued);
-        connection->queued = NULL;
-    }
-    connection->queued_length = 0;
-    connection->queued_capacity = 0;
-    connection->send_failed = 0;
-    connection->is_open = 0;
 }
 
-/* Ends the send in flight once MacTCP has completed it, then starts the next with the bytes queued meanwhile (at most
- * kLargestSend of them). Returns 0, or -1 when a send failed (the connection is gone). */
-static int pump_sends(MacTcpConnection *connection)
+static unsigned short contiguous(unsigned short offset, unsigned short count)
 {
-    SendBlock *block = (SendBlock *)connection->send_block;
-    unsigned long length;
-
-    if (connection->send_failed)
-        return -1;
-    if (block != NULL && block->pb.io_result == kInProgress)
-        return 0;
-    if (block != NULL && block->pb.io_result != noErr) {
-        connection->send_failed = 1;
-        return -1;
-    }
-    if (connection->queued_length == 0)
-        return 0;
-    /* No room for a block or a buffer now: the bytes stay queued, and the next call tries again. */
-    if (block == NULL) {
-        block = (SendBlock *)NewPtrClear(sizeof *block);
-        if (block == NULL)
-            return 0;
-        connection->send_block = block;
-    }
-    if (connection->sending == NULL) {
-        connection->sending = NewPtr(kLargestSend);
-        if (connection->sending == NULL)
-            return 0;
-    }
-    length = connection->queued_length < kLargestSend ? connection->queued_length : kLargestSend;
-    memcpy(connection->sending, connection->queued, length);
-    connection->queued_length -= length;
-    if (connection->queued_length > 0)
-        memmove(connection->queued, connection->queued + length, connection->queued_length);
-    block->wds[0].length = (unsigned short)length;
-    block->wds[0].ptr = connection->sending;
-    block->wds[1].length = 0;
-    block->wds[1].ptr = NULL;
-    prepare(&block->pb, connection, kTcpSend);
-    block->pb.params.send.wds = (Ptr)block->wds;
-    block->pb.params.send.push_flag = true;
-    block->pb.params.send.ulp_timeout_value = kUlpTimeoutSeconds;
-    block->pb.params.send.ulp_timeout_action = 1; /* abort */
-    block->pb.params.send.validity_flags = (SInt8)0xC0;
-    if (PBControlAsync((ParmBlkPtr)&block->pb) != noErr) {
-        connection->send_failed = 1;
-        return -1;
-    }
-    return 0;
+    return count < kSendSize - offset ? count : kSendSize - offset;
 }
 
-/* Queues the bytes and returns: they go out in order, each TCPSend once the one before it has completed. A
- * synchronous TCPSend returns only when the peer has acknowledged the bytes; on a 2400 bps line behind a download
- * that held the game (and, on a Mac without preemptive tasks, the whole Mac) for many seconds at each packet. */
+static void pump_send(MacTcpState *state)
+{
+    TcpParamBlock *pb = &state->send;
+    unsigned short first;
+    if (state->send_pending != 0) {
+        if (pb->io_result == kInProgress)
+            return;
+        if (pb->io_result != noErr) {
+            state->error = pb->io_result;
+            return;
+        }
+        state->send_begin = (state->send_begin + state->send_pending) % kSendSize;
+        state->send_count -= state->send_pending;
+        state->send_pending = 0;
+    }
+    if (state->send_count == 0)
+        return;
+    first = contiguous(state->send_begin, state->send_count);
+    state->wds[0].length = first;
+    state->wds[0].ptr = (Ptr)(state->send_buffer + state->send_begin);
+    state->wds[1].length = state->send_count - first;
+    state->wds[1].ptr = (Ptr)state->send_buffer;
+    state->wds[2].length = 0;
+    state->wds[2].ptr = NULL;
+    prepare(pb, state, kTcpSend);
+    pb->params.send.wds = (Ptr)state->wds;
+    pb->params.send.push_flag = true;
+    pb->params.send.ulp_timeout_value = kUlpTimeoutSeconds;
+    pb->params.send.ulp_timeout_action = 1;
+    pb->params.send.validity_flags = (SInt8)0xC0;
+    state->send_pending = state->send_count;
+    start(pb);
+}
+
 static long tcp_write(void *context, const unsigned char *data, size_t length)
 {
-    MacTcpConnection *connection = (MacTcpConnection *)context;
-
-    if (!connection->is_open || pump_sends(connection) < 0)
+    MacTcpState *state = ((MacTcpConnection *)context)->state;
+    unsigned short end, first;
+    if (state == NULL || !state->is_open || state->error != noErr)
         return -1;
-    if (connection->queued_length + length > connection->queued_capacity) {
-        unsigned long capacity = connection->queued_capacity ? connection->queued_capacity : 4096;
-        Ptr grown;
-        while (capacity < connection->queued_length + length)
-            capacity *= 2;
-        grown = NewPtr((Size)capacity);
-        if (grown == NULL)
-            return -1;
-        if (connection->queued != NULL) {
-            memcpy(grown, connection->queued, connection->queued_length);
-            DisposePtr(connection->queued);
-        }
-        connection->queued = grown;
-        connection->queued_capacity = capacity;
-    }
-    memcpy(connection->queued + connection->queued_length, data, length);
-    connection->queued_length += length;
-    if (pump_sends(connection) < 0)
+    pump_send(state);
+    if (state->error != noErr || length > (size_t)(kSendSize - state->send_count))
         return -1;
+    end = (state->send_begin + state->send_count) % kSendSize;
+    first = contiguous(end, (unsigned short)length);
+    memcpy(state->send_buffer + end, data, first);
+    if (length > first)
+        memcpy(state->send_buffer, data + first, length - first);
+    state->send_count += (unsigned short)length;
+    pump_send(state);
     return (long)length;
 }
 
 static long tcp_read(void *context, unsigned char *data, size_t capacity)
 {
-    MacTcpConnection *connection = (MacTcpConnection *)context;
-    TcpParamBlock pb;
+    MacTcpState* state = ((MacTcpConnection*)context)->state;
+    TcpParamBlock* pb;
     unsigned short waiting;
-
-    if (!connection->is_open || pump_sends(connection) < 0)
+    if (state == NULL || !state->is_open || state->error != noErr)
         return -1;
-    prepare(&pb, connection, kTcpStatus);
-    if (control(&pb) != noErr)
+    pump_send(state);
+    if (state->error != noErr)
         return -1;
-    waiting = pb.params.status.unread;
-    if (waiting == 0)
-        return pb.params.status.connection_state == kStateEstablished ? 0 : -1;
-    if (waiting > capacity)
+    pb = &state->read;
+    if (state->read_count == 0) {
+        if (!state->read_pending) {
+            if (TickCount() == state->empty_at)
+                return 0;
+            prepare(pb, state, kTcpStatus);
+            start(pb);
+            state->read_pending = 1;
+        }
+        if (pb->io_result == kInProgress)
+            return 0;
+        if (pb->cs_code == kTcpStatus) {
+            if (pb->io_result != noErr)
+                return -1;
+            waiting = pb->params.status.unread;
+            if (waiting == 0) {
+                state->read_pending = 0;
+                state->empty_at = TickCount();
+                return pb->params.status.connection_state == kStateEstablished ? 0 : -1;
+            }
+            prepare(pb, state, kTcpReceive);
+            pb->params.receive.receive_buffer = (Ptr)state->read_buffer;
+            pb->params.receive.receive_buffer_length = waiting > kReadSize ? kReadSize : waiting;
+            pb->params.receive.command_timeout_value = 1;
+            start(pb);
+        }
+        if (pb->io_result == kInProgress)
+            return 0;
+        state->read_pending = 0;
+        if (pb->io_result == kCommandTimeout) {
+            state->empty_at = TickCount();
+            return 0;
+        }
+        if (pb->io_result != noErr || pb->params.receive.receive_buffer_length > kReadSize)
+            return -1;
+        state->read_offset = 0;
+        state->read_count = pb->params.receive.receive_buffer_length;
+    }
+    if (capacity == 0)
+        return 0;
+    waiting = state->read_count;
+    if (capacity < waiting)
         waiting = (unsigned short)capacity;
-    prepare(&pb, connection, kTcpReceive);
-    pb.params.receive.receive_buffer = (Ptr)data;
-    pb.params.receive.receive_buffer_length = waiting;
-    pb.params.receive.command_timeout_value = 1;
-    if (control(&pb) != noErr)
-        return -1;
-    return pb.params.receive.receive_buffer_length;
+    memcpy(data, state->read_buffer + state->read_offset, waiting);
+    state->read_offset += waiting;
+    state->read_count -= waiting;
+    return waiting;
 }
 
-static unsigned long tcp_ticks(void *context)
+void mac_tcp_prefetch(void)
+{
+    if (active && active->state->is_open && tcp_read(active, NULL, 0) < 0)
+        active->state->error = -1;
+}
+
+static unsigned long tcp_ticks(void* context)
 {
     (void)context;
     return (unsigned long)TickCount();

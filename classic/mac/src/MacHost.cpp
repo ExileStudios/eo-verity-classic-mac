@@ -1,4 +1,5 @@
 #include "MacHost.h"
+#include "MacTcp.h"
 #include "MacSystem.h"
 #include "Segments.h"
 
@@ -23,6 +24,7 @@
 
 #include <classic/MapCull.h>
 #include <classic/MapLoads.h>
+#include <classic/LowResource.h>
 #include <classic/ScreenLayout.h>
 #if defined(VERITY_TRACE)
 #include <cctype>
@@ -1317,6 +1319,13 @@ MacHost::MacHost(const Options& options) : impl_(new Impl), options_(options)
 
 MacHost::~MacHost()
 {
+    if (const short error = mac_tcp_shutdown()) {
+#if defined(VERITY_TRACE)
+        Trace("MacTCP: release not completed at quit (" + std::to_string(error) + ")");
+#else
+        ShowMessage("MacTCP", "The driver did not finish closing the connection.");
+#endif
+    }
     SetStopCleanup(nullptr);
     if (impl_->window)
         DisposeWindow(impl_->window);
@@ -1347,6 +1356,9 @@ std::vector<host::Event> MacHost::PollEvents()
 {
     std::vector<host::Event> events;
     SystemTask();
+    if (::classic::LowResource())
+        mac_tcp_prefetch();
+
 #if defined(VERITY_MONO_SURFACES)
     // The small-memory build, twice a second in play (GameMemory.cpp; here no game code is on the stack):
     // - under 200 KB free (a window to open, a map's crowd), the map graphics least recently drawn are freed, the
@@ -1856,6 +1868,8 @@ std::vector<host::Event> MacHost::PollEvents()
 
 void MacHost::Present(const gfx::PixelBuffer& frame, const gfx::Rect& area)
 {
+    if (::classic::LowResource())
+        mac_tcp_prefetch();
     const std::uint32_t started = TickCount();
     ++frames_presented_;
     // The line's notice goes over the picture after each copy (every return below); when its time is up, the
