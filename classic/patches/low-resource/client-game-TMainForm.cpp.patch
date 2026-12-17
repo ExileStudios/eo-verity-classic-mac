@@ -1,0 +1,139 @@
+--- a/client/game/TMainForm.cpp
++++ b/client/game/TMainForm.cpp
+@@ -30,2 +30,3 @@
+ #include "Ctrl_menu.h"
++#include <classic/RenderBudget.h>
+ #include "Gfx_menu.h"
+@@ -914,2 +915,3 @@
+ {
++    const bool saver = classic::LowResource();
+     if (!PrimarySurface->Created)
+@@ -1056,2 +1063,6 @@
+                     first_y = 0;
++                const classic::TileSpan columns{first_x, std::min(last_x, map->GetWidth())};
++                const int cx = map->GetCenterX(), cy = map->GetCenterY();
++                const int scroll_x = saver ? map->GetScrollOffsetX() + 278 + shake_offset : 0;
++                const int scroll_y = saver ? map->GetScrollOffsetY() + 134 : 0;
+                 if (map->GetWidth() < last_x)
+@@ -1060,8 +1071,8 @@
+                 {
+-                    for (int j = first_x; j <= last_x; j++)
+-                    {
+-                        int ground_x = 32 * j - 32 * i + map->GetScrollOffsetX() + 278;
+-                        int ground_y = 16 * j + 16 * i + this->map->GetScrollOffsetY() + 134;
+-                        if (shake_offset)
+-                            ground_x += shake_offset;
++                    const auto row = saver ? columns.InRange(cx, cy, i, 14).Visible(i, scroll_x, scroll_y, true)
++                                           : columns;
++                    for (int j = row.first; j <= row.last; j++)
++                    {
++                        int ground_x = 32 * (j - i) + (saver ? scroll_x : map->GetScrollOffsetX() + 278 + shake_offset);
++                        int ground_y = 16 * (j + i) + (saver ? scroll_y : map->GetScrollOffsetY() + 134);
+                         if (map->ground_tiles[j][i] >= 1)
+@@ -1111,8 +1122,15 @@
+                 {
+-                    for (int ii = first_x; ii <= last_x; ii++)
+-                    {
+-                        int screen_x = 32 * ii - 32 * n + map->GetScrollOffsetX() + 278;
+-                        int screen_y = 16 * ii + 16 * n + this->map->GetScrollOffsetY() + 134;
+-                        if (shake_offset)
+-                            screen_x += shake_offset;
++                    auto row = columns;
++                    if (saver)
++                    {
++                        row = columns.InRange(cx, cy, n, 41).Visible(n, scroll_x, scroll_y);
++                        row.Include(players->players, player_index, n, columns);
++                        row.Include(npcs->npcs, npc_index, n, columns);
++                        row.Include(map_items->items, item_index, n, columns);
++                        row.Include(effects->effects, effect_index, n, columns);
++                    }
++                    for (int ii = row.first; ii <= row.last; ii++)
++                    {
++                        int screen_x = 32 * (ii - n) + (saver ? scroll_x : map->GetScrollOffsetX() + 278 + shake_offset);
++                        int screen_y = 16 * (ii + n) + (saver ? scroll_y : map->GetScrollOffsetY() + 134);
+                         if (n >= 0)
+@@ -1148,3 +1166,4 @@
+                             }
+-                            if ((int)MainForm->map_items->GetCount() > item_index)
++                            if (saver ? classic::OnCell(map_items->items, item_index, ii, n) :
++                                (int)MainForm->map_items->GetCount() > item_index)
+                             {
+@@ -1229,3 +1248,4 @@
+                             // The lists are sorted by position, so each one is walked in step with the tiles.
+-                            if ((int)MainForm->players->GetCount() > player_index)
++                            if (saver ? classic::OnCell(players->players, player_index, ii, n) :
++                                (int)MainForm->players->GetCount() > player_index)
+                             {
+@@ -1474,3 +1494,4 @@
+                             }
+-                            if ((int)MainForm->npcs->GetCount() > npc_index)
++                            if (saver ? classic::OnCell(npcs->npcs, npc_index, ii, n) :
++                                (int)MainForm->npcs->GetCount() > npc_index)
+                             {
+@@ -1656,3 +1677,4 @@
+                             }
+-                            if (MainForm->effects->GetCount() > effect_index)
++                            if (saver ? classic::OnCell(effects->effects, effect_index, ii, n) :
++                                MainForm->effects->GetCount() > effect_index)
+                             {
+@@ -1764,8 +1786,8 @@
+                 {
+-                    for (int kk = first_x; kk <= last_x; kk++)
+-                    {
+-                        int top_mask_cell_x = 32 * kk - 32 * jj + map->GetScrollOffsetX() + 278;
+-                        int top_mask_cell_y = 16 * kk + 16 * jj + this->map->GetScrollOffsetY() + 134;
+-                        if (shake_offset)
+-                            top_mask_cell_x += shake_offset;
++                    const auto row = saver ? columns.InRange(cx, cy, jj, 32).Visible(jj, scroll_x, scroll_y) : columns;
++                    for (int kk = row.first; kk <= row.last; kk++)
++                    {
++                        int top_mask_cell_x = 32 * (kk - jj) +
++                            (saver ? scroll_x : map->GetScrollOffsetX() + 278 + shake_offset);
++                        int top_mask_cell_y = 16 * (kk + jj) + (saver ? scroll_y : map->GetScrollOffsetY() + 134);
+                         if (map->top_masks[kk][jj] >= 1)
+@@ -1813,6 +1835,16 @@
+                     {
+-                        for (int nn = 0; nn <= this->map->GetWidth(); nn++)
+-                        {
+-                            int minimap_origin_x = 0 - 14 * this->map->GetCenterX() + 14 * this->map->GetCenterY();
+-                            int minimap_origin_y = 0 - 7 * this->map->GetCenterX() - 7 * this->map->GetCenterY();
++                        const classic::TileSpan limits{0, map->GetWidth()};
++                        auto row = limits;
++                        if (saver)
++                        {
++                            row = classic::MinimapRow(cx, cy, mm, limits.last);
++                            row.Include(players->players, minimap_player_index, mm, limits);
++                            row.Include(npcs->npcs, minimap_npc_index, mm, limits);
++                        }
++                        for (int nn = row.first; nn <= row.last; nn++)
++                        {
++                            int minimap_origin_x = saver ? 14 * (cy - cx) :
++                                0 - 14 * this->map->GetCenterX() + 14 * this->map->GetCenterY();
++                            int minimap_origin_y = saver ? -7 * (cx + cy) :
++                                0 - 7 * this->map->GetCenterX() - 7 * this->map->GetCenterY();
+                             int minimap_x = 14 * nn - 14 * mm + minimap_origin_x + 278;
+@@ -1821,3 +1853,11 @@
+                             char y_border = false;
+-                            if (!this->map->minimap_mask[nn][mm])
++                            if (saver && !map->minimap_mask[nn][mm])
++                            {
++                                const int edge = classic::Edges().At(map->minimap_mask, nn, mm);
++                                if (edge != 3)
++                                    gfx->game->BlitClippedHalfBlend(minimap_x, minimap_y,
++                                        gfx->interface_graphics->minimap_tiles,
++                                        gfx->interface_graphics->GetMinimapEdgeRect(edge));
++                            }
++                            else if (!saver && !this->map->minimap_mask[nn][mm])
+                             {
+@@ -1867,3 +1907,4 @@
+                             char player_on_cell = false;
+-                            if ((int)MainForm->players->GetCount() > minimap_player_index)
++                            if (saver ? classic::OnCell(players->players, minimap_player_index, nn, mm) :
++                                (int)MainForm->players->GetCount() > minimap_player_index)
+                             {
+@@ -1896,3 +1937,4 @@
+                                     this->gfx->interface_graphics->GetMinimapEdgeRect(7));
+-                            if ((int)MainForm->npcs->GetCount() > minimap_npc_index)
++                            if (saver ? classic::OnCell(npcs->npcs, minimap_npc_index, nn, mm) :
++                                (int)MainForm->npcs->GetCount() > minimap_npc_index)
+                             {

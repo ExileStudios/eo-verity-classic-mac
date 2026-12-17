@@ -1,0 +1,26 @@
+--- a/client/game/Sys_effects.cpp
++++ b/client/game/Sys_effects.cpp
+@@ -3,4 +3,5 @@
+ 
+ #include "Sys_effects.h"
++#include <classic/LowResource.h>
+ #include "Tmainform.h"
+ #pragma package(smart_init)
+@@ -21,5 +22,6 @@
+     if (effects.size() > 0)
+     {
+-        MainForm->redraw_needed = true;
++        if (!classic::LowResource() || !(MainForm->timer_ticks % 20))
++            MainForm->redraw_needed = true;
+         for (vector<MapEffect>::iterator it = effects.begin(); it != effects.end(); it++)
+         {
+@@ -38,5 +40,9 @@
+                 it->frame = 0;
+                 if (it->loops_left <= 0)
++                {
+                     it->finished = true;
++                    if (classic::LowResource())
++                        MainForm->redraw_needed = true;
++                }
+             }
+         }

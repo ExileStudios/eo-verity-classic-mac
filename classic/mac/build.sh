@@ -36,5 +36,8 @@ for target in ${VERITY_TARGETS:-68000}; do
     cmake -S /src/classic/mac -B "/build/$target" -DCMAKE_TOOLCHAIN_FILE="$file" -DCMAKE_BUILD_TYPE=Release \
         -DVERITY_FORM_SOURCE=/build/form/TMainForm_dfm.cpp "${extra[@]}" "$@" > "/build/$target-configure.log"
     cmake --build "/build/$target" -j "${VERITY_JOBS:-4}" -- -k
+    if [[ "$target" == ppc ]]; then
+        python3 -I /src/classic/tests/ppc_cache_test.py /build/ppc/VerityClassic.xcoff
+    fi
     ls -l "/build/$target" | grep -iE "VerityClassic|VerityInstaller"
 done

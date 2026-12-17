@@ -1,6 +1,6 @@
 // The map's ground kept between passes (shim/classic/MapCull.h): a picture of the shown rectangle's floor tiles and
 // shadows, put back where the view has moved it, so the game's ground loops draw only what a scroll uncovered.
-#include <classic/MapCull.h>
+#include <classic/RenderBudget.h>
 
 #include <verity/gfx/Blit.h>
 #include <verity/gfx/PixelBuffer.h>
@@ -87,6 +87,13 @@ void Narrow(const Ground& g, MapCulling& cull)
 }
 
 } // namespace
+
+// Map loading and drawing must share one cache, without a weak inline static on RetroPPC.
+MinimapEdges& Edges()
+{
+    static constinit MinimapEdges edges;
+    return edges;
+}
 
 bool BeginGround(verity::gfx::PixelBuffer& frame, int origin_x, int origin_y, int map_id, int tile_frame, bool shadows)
 {

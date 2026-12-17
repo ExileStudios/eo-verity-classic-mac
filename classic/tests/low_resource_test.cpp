@@ -1,5 +1,5 @@
-#include <classic/LowResource.h>
 #include <classic/GameClock.h>
+#include <classic/RenderBudget.h>
 
 #include "../mac/src/Settings.h"
 
@@ -64,4 +64,61 @@ int main()
     assert(settings.EndpointHost().empty());
     settings.line = "direct:missing-port";
     assert(settings.EndpointHost().empty());
+
+    struct Actor {
+        int x, y;
+    };
+    const std::vector<Actor> actors{{1, 0}, {1, 0}, {18, 0}, {19, 7}, {10, 10}};
+    const TileSpan columns{0, 19};
+    int next = 0;
+    for (int y = 0; y < 20; ++y) {
+        auto row = columns.InRange(10, 10, y, 4);
+        row.Include(actors, next, y, columns);
+        for (int x = 0; x < 20; ++x) {
+            if (std::abs(x - 10) + std::abs(y - 10) <= 4)
+                assert(x >= row.first && x <= row.last);
+            if (x >= row.first && x <= row.last)
+                while (OnCell(actors, next, x, y))
+                    ++next;
+        }
+    }
+    assert(next == 5);
+
+    auto& view = MapCull();
+    view = {true, true, 56, 54, 568, 216};
+    const TileSpan wide{0, 249};
+    for (int y = 0; y < 100; ++y) {
+        const auto ground = wide.Visible(y, 278, 134 - 32 * 50, true);
+        const auto objects = wide.Visible(y, 278, 134 - 32 * 50);
+        for (int x = 0; x < 100; ++x) {
+            const int px = 32 * (x - y) + 278;
+            const int py = 16 * (x + y - 100) + 134;
+            if (MayShow(px, py, 0, 0, 64, 32))
+                assert(x >= ground.first && x <= ground.last);
+            if (MayShow(px, py, 224, 480, 288, 96))
+                assert(x >= objects.first && x <= objects.last);
+        }
+    }
+
+    unsigned char mask[90][90]{};
+    MinimapEdges edges;
+    mask[3][2] = 1;
+    assert(edges.At(mask, 0, 0) == 3);
+    assert(edges.At(mask, 3, 3) == 1);
+    assert(edges.At(mask, 4, 2) == 0);
+    assert(edges.At(mask, 74, 2) == 2);
+    assert(edges.At(mask, 4, 66) == 2);
+    assert(edges.At(mask, 4, 2) == 0);
+    mask[3][2] = 0;
+    edges.Reset();
+    assert(edges.At(mask, 4, 2) == 2);
+
+    struct Entry {
+        int graphic_id;
+    };
+    std::vector<Entry> entries{{11}, {75}, {2}};
+    assert(GraphicIndex(entries, 75) == 1);
+    entries.erase(entries.begin());
+    assert(GraphicIndex(entries, 75) == 0);
+    assert(GraphicIndex(entries, 11) == -1);
 }
