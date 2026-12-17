@@ -9,6 +9,8 @@
 //     line = direct:host:port      # instead of the modem port: TCP (tcp: the bridge, direct: the server,
 //                                  # tcpmodem: a modem's serial line carried over TCP)
 //     data = data             # the game's data folder
+//     sound = on              # WAV effects, overriding setup.ini
+//     music = on              # map and jukebox MIDI
 //     low_resource = auto     # auto, on or off for the colour builds
 //
 // What the platform needs that a Windows or Linux build gets from its command line or environment.
@@ -33,6 +35,8 @@ struct Settings {
     std::string port;                 // the serial port: a name in the system's list ("Internal Modem"), a drivers'
                                       // prefix ("A": .AIn and .AOut), or "list"; empty: an internal modem, else a
                                       // modem, else .AIn and .AOut (LinkTransport.cpp, ChooseSerialPort)
+    std::optional<bool> sound;
+    std::optional<bool> music;
     std::optional<bool> low_resource;
 
     std::string EndpointHost() const
@@ -42,6 +46,14 @@ struct Settings {
         const auto start = line.find(':') + 1;
         const auto end = line.rfind(':');
         return end > start ? line.substr(start, end - start) : std::string{};
+    }
+
+    void ApplyAudio(char& effects, char& tunes) const
+    {
+        if (sound)
+            effects = *sound;
+        if (music)
+            tunes = *music;
     }
 };
 

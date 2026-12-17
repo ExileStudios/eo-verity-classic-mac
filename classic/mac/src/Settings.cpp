@@ -67,6 +67,11 @@ void Apply(Settings& settings, const std::string& name, const std::string& value
             settings.low_resource = flag == "on";
         else
             StopWithAlert("In Verity Settings, set low_resource to auto, on or off.");
+    } else if (name == "sound" || name == "music") {
+        const auto flag = Lower(value);
+        if (flag != "on" && flag != "off")
+            StopWithAlert("In Verity Settings, set " + name + " to on or off.");
+        (name == "sound" ? settings.sound : settings.music) = flag == "on";
     }
 }
 

@@ -11,11 +11,9 @@ SEGMENT Start-up
     */Filelogger.cpp.obj
 
 SEGMENT Sound
-    */audio/Mixer.cpp.obj
+    */audio/MonoMixer.cpp.obj
+    */audio/MidiSynth.cpp.obj
     */audio/Music.cpp.obj
-    */audio/SoundFontSynth.cpp.obj
-    */audio/DlsSoundFont.cpp.obj
-    */audio/GeneralUserVoicing.cpp.obj
     */legacy/DirectMusic.cpp.obj
     */legacy/TDxSoundInput.cpp.obj
     */Midiplayer.cpp.obj

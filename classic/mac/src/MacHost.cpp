@@ -3,6 +3,10 @@
 #include "MacSystem.h"
 #include "Segments.h"
 
+#if defined(VERITY_MAC_AUDIO)
+#include "audio/MacAudio.h"
+#endif
+
 #include <Events.h>
 #include <Files.h>
 #include <Fonts.h>
@@ -755,6 +759,9 @@ void TraceHeapBlocks()
 } // namespace
 
 struct MacHost::Impl {
+#if defined(VERITY_MAC_AUDIO)
+    MacAudio audio;
+#endif
     WindowPtr window = nullptr;
     int view_width = 0;
     int view_height = 0;
@@ -1380,11 +1387,22 @@ std::uint64_t MacHost::NowMs()
     return TicksToMs(static_cast<std::uint32_t>(TickCount() - impl_->start_ticks));
 }
 
+#if defined(VERITY_MAC_AUDIO)
+void MacHost::PumpAudio()
+{
+    impl_->audio.Pump();
+}
+#endif
+
 void MacHost::Sleep(std::uint32_t ms)
 {
     const std::uint64_t until = NowMs() + ms;
-    while (NowMs() < until)
+    while (NowMs() < until) {
+#if defined(VERITY_MAC_AUDIO)
+        PumpAudio();
+#endif
         SystemTask();
+    }
 }
 
 std::vector<host::Event> MacHost::PollEvents()
@@ -1393,6 +1411,11 @@ std::vector<host::Event> MacHost::PollEvents()
     SystemTask();
     if (::classic::LowResource())
         mac_tcp_prefetch();
+#if defined(VERITY_MAC_AUDIO)
+    PumpAudio();
+    if (const short error = impl_->audio.TakeError())
+        ShowMessage("Audio unavailable", "The Sound Manager returned error " + std::to_string(error) + ".");
+#endif
 
 #if defined(VERITY_MONO_SURFACES)
     // The small-memory build, twice a second in play (GameMemory.cpp; here no game code is on the stack):
@@ -1932,6 +1955,9 @@ void MacHost::Present(const gfx::PixelBuffer& frame, const gfx::Rect& area)
 {
     if (::classic::LowResource())
         mac_tcp_prefetch();
+#if defined(VERITY_MAC_AUDIO)
+    PumpAudio();
+#endif
     const std::uint32_t started = TickCount();
     ++frames_presented_;
     const auto draw_notice = [this] { DrawLineNotice(); };
@@ -2154,6 +2180,9 @@ int MacHost::AskMessage(const std::string& title, const std::string& text, const
     int answer = -1;
     EventRecord event;
     while (answer < 0) {
+#if defined(VERITY_MAC_AUDIO)
+        PumpAudio();
+#endif
         SystemTask();
         if (!GetNextEvent(mDownMask | keyDownMask, &event))
             continue;

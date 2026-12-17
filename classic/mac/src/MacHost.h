@@ -61,6 +61,9 @@ public:
 
     std::uint64_t NowMs() override;
     void Sleep(std::uint32_t ms) override;
+#if defined(VERITY_MAC_AUDIO)
+    void PumpAudio();
+#endif
     std::vector<host::Event> PollEvents() override;
     void Present(const gfx::PixelBuffer& frame, const gfx::Rect& area) override;
     std::string ClipboardText() override;
