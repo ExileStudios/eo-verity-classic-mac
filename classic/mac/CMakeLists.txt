@@ -20,8 +20,7 @@ if(NOT VERITY_FORM_SOURCE)
     message(FATAL_ERROR "VERITY_FORM_SOURCE: the form's code from verity-clientdev dfm2cpp (build.sh makes it)")
 endif()
 
-# The small-memory build (the SE and other 4 MB Macs; the 68000 target's default): the deviations that make the
-# client fit, listed in docs/DEVIATIONS.md. The 68020 and PowerPC builds leave it off and stay the faithful build.
+# The compact build's storage layout is fixed. Colour targets select the low-resource loop at launch.
 if(CMAKE_SYSTEM_NAME MATCHES Retro68)
     set(VERITY_CPU "68000" CACHE STRING "68000 or 68020")
 endif()
@@ -33,15 +32,19 @@ endif()
 option(VERITY_SMALL_MEMORY "Fit a 4 MB Mac: the classic/patches and the small-memory backend" ${_small_default})
 
 # The game units the build compiles: Verity's client/game and client/adapt, copied into the build folder; in the
-# small-memory build, with classic/patches applied to the copy. Each patch is named for the file it changes
+# small-memory build, with classic/patches applied before the shared low-resource hooks. Each patch names its file
 # (client-game-Mapprotection.h.patch) and listed in docs/DEVIATIONS.md. A patch that no longer applies exactly (an
 # upstream sync changed its file) stops the configure: refresh it and its DEVIATIONS.md entry.
 set(GAME_ROOT "${CMAKE_BINARY_DIR}/verity")
 set(STAGE_ROOT "${CMAKE_BINARY_DIR}/verity-patched")
 file(REMOVE_RECURSE "${STAGE_ROOT}")
 set(PATCHED_FILES "")
+file(GLOB RESOURCE_PATCHES "${CLASSIC_ROOT}/patches/low-resource/*.patch")
 if(VERITY_SMALL_MEMORY)
     file(GLOB CLASSIC_PATCHES "${CLASSIC_ROOT}/patches/*.patch")
+endif()
+list(APPEND CLASSIC_PATCHES ${RESOURCE_PATCHES})
+if(CLASSIC_PATCHES)
     foreach(patch_file ${CLASSIC_PATCHES})
         file(STRINGS "${patch_file}" targets REGEX "^\\+\\+\\+ b/")
         foreach(target ${targets})
@@ -54,8 +57,7 @@ if(VERITY_SMALL_MEMORY)
         execute_process(COMMAND patch -p1 --fuzz=0 --forward --no-backup-if-mismatch -d "${STAGE_ROOT}"
                 -i "${patch_file}" RESULT_VARIABLE patch_result OUTPUT_VARIABLE patch_output ERROR_VARIABLE patch_output)
         if(NOT patch_result EQUAL 0)
-            get_filename_component(patch_name "${patch_file}" NAME)
-            message(FATAL_ERROR "classic/patches/${patch_name} no longer applies to Verity's code (an upstream change?). "
+            message(FATAL_ERROR "${patch_file} no longer applies to Verity's code (an upstream change?). "
                 "Refresh the patch and its entry in classic/docs/DEVIATIONS.md.\n${patch_output}")
         endif()
     endforeach()
@@ -258,8 +260,8 @@ set_source_files_properties(src/ScreenPhase.cpp src/GameMemory.cpp PROPERTIES CO
 
 # open, stat, fstat and unlink from src/MacFiles.cpp in place of Retro68's (open asks for write access to every file;
 # stat, fstat and unlink always fail). The program links its own copy of Retro68's system calls (libretrocrt's
-# syscalls.c.obj) with those four renamed out of the way, so the C library's calls reach MacFiles.cpp's; being an object, not an
-# archive member, it is always linked, and the toolchain's own copy never is. (The linker's --wrap does this on the
+# syscalls.c.obj) with those four renamed out of the way. Being an object, not an archive member, it is always
+# linked, and the toolchain's own copy never is. (The linker's --wrap does this on the
 # 68000 but not on PowerPC, whose calls go to the code symbols, ._open_r and the rest.)
 if(CMAKE_SYSTEM_NAME MATCHES Retro68 OR CMAKE_SYSTEM_NAME MATCHES RetroPPC)
     set(SYSCALLS_FOLDER "${CMAKE_CURRENT_BINARY_DIR}/retro68-syscalls")

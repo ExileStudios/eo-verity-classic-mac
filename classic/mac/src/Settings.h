@@ -9,17 +9,19 @@
 //     line = direct:a.b.c.d:port   # instead of the modem port: TCP (tcp: the bridge, direct: the server,
 //                                  # tcpmodem: a modem's serial line carried over TCP)
 //     data = data             # the game's data folder
+//     low_resource = auto     # auto, on or off for the colour builds
 //
 // What the platform needs that a Windows or Linux build gets from its command line or environment.
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace verity::classic {
 
 struct Settings {
-    long baud = 19200;               // the modem port's rate to the bridge
+    long baud = 19200;                // the modem port's rate to the bridge
     std::string data_folder = "data"; // the game's data, beside the application
     std::uint64_t exit_after_ms = 0;  // > 0: close after this long (unattended test runs)
     std::string line;                 // empty: the modem port; "tcp:a.b.c.d:port": the bridge over MacTCP;
@@ -31,6 +33,7 @@ struct Settings {
     std::string port;                 // the serial port: a name in the system's list ("Internal Modem"), a drivers'
                                       // prefix ("A": .AIn and .AOut), or "list"; empty: an internal modem, else a
                                       // modem, else .AIn and .AOut (LinkTransport.cpp, ChooseSerialPort)
+    std::optional<bool> low_resource;
 };
 
 // Read once: the resource, then the settings file; the defaults above where an item is missing or empty.

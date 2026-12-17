@@ -16,6 +16,7 @@
 #include <Resources.h>
 #include <Sound.h>
 
+#include <classic/LowResource.h>
 #include <compat/Paths.h>
 
 #include <verity/text/FontLibrary.h>
@@ -322,6 +323,13 @@ int main(int, char**)
         verity::classic::StopWithAlert("EO Verity could not open its window (" + host.error() + ").");
     verity::host::SetCurrent(&host);
     verity::classic::Trace("verity: window, " + FreeMemory());
+    if (::classic::LowResource()) {
+        verity::classic::Trace("verity: low resource mode");
+        if (!settings.exit_after_ms)
+            host.ShowMessage("Low Resource Mode",
+                             "EO Verity will use a highly optimized network and rendering loop on this Mac. "
+                             "Some visual effects are reduced.");
+    }
 
     if (!verity::classic::EnterDataFolder(settings.data_folder)) {
         host.ShowMessage("Endless Online", "The game data folder \"" + settings.data_folder +

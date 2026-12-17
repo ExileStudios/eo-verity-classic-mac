@@ -1,5 +1,7 @@
 #include "Settings.h"
 
+#include "MacSystem.h"
+
 #include <TextUtils.h>
 
 #include <cstdio>
@@ -31,6 +33,14 @@ std::string Trim(const std::string& text)
     return text.substr(first, text.find_last_not_of(" \t") + 1 - first);
 }
 
+std::string Lower(std::string text)
+{
+    for (char& c : text)
+        if (c >= 'A' && c <= 'Z')
+            c += 'a' - 'A';
+    return text;
+}
+
 void Apply(Settings& settings, const std::string& name, const std::string& value)
 {
     if (name == "baud") {
@@ -49,6 +59,14 @@ void Apply(Settings& settings, const std::string& name, const std::string& value
         settings.handshake = value;
     } else if (name == "port") {
         settings.port = value;
+    } else if (name == "low_resource") {
+        const auto flag = Lower(value);
+        if (flag == "auto")
+            settings.low_resource.reset();
+        else if (flag == "on" || flag == "off")
+            settings.low_resource = flag == "on";
+        else
+            StopWithAlert("In Verity Settings, set low_resource to auto, on or off.");
     }
 }
 
@@ -71,7 +89,7 @@ void ReadFile(Settings& settings)
             line.erase(hash);
         const std::size_t equals = line.find('=');
         if (equals != std::string::npos)
-            Apply(settings, Trim(line.substr(0, equals)), Trim(line.substr(equals + 1)));
+            Apply(settings, Lower(Trim(line.substr(0, equals))), Trim(line.substr(equals + 1)));
         line.clear();
     } while (c != EOF);
     std::fclose(file);

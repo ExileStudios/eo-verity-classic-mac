@@ -3,6 +3,8 @@
 #include "MacSystem.h"
 
 #include "MacHost.h"
+#include "Settings.h"
+#include <classic/LowResource.h>
 
 #include <Dialogs.h>
 #include <Fonts.h>
@@ -11,6 +13,7 @@
 #include <Memory.h>
 #include <Menus.h>
 #include <OSUtils.h>
+#include <Processes.h>
 #include <Quickdraw.h>
 #include <Resources.h>
 #include <SegLoad.h>
@@ -32,6 +35,43 @@
 #define VERITY_RUNTIME_SEGMENT __attribute__((section(".relocvars"), noinline))
 #else
 #define VERITY_RUNTIME_SEGMENT
+#endif
+
+#if !defined(VERITY_MONO_SURFACES)
+namespace classic {
+namespace {
+
+bool DetectLowResource()
+{
+    if (const auto selected = verity::classic::LineSettings().low_resource)
+        return *selected;
+    const auto& system = verity::classic::System();
+    if (!system.gestalt || system.system_version < 0x0700)
+        return true;
+
+    const auto read = [](OSType selector) -> unsigned long {
+        LONGINT value = 0;
+        return Gestalt(selector, &value) == noErr ? static_cast<unsigned long>(value) : 0;
+    };
+    const unsigned long hz = read('pclk'); // gestaltProcClkSpeed (Hz), absent from the Retro68 headers
+    const unsigned long cpu = read(gestaltNativeCPUtype);
+    const bool fallback =
+        read(gestaltSysArchitecture) != gestaltPowerPC || cpu == gestaltCPU601 || cpu == gestaltCPU603;
+    ProcessSerialNumber current{0, kCurrentProcess};
+    ProcessInfoRec info{};
+    info.processInfoLength = sizeof info;
+    const auto partition = GetProcessInformation(&current, &info) == noErr ? info.processSize : 0;
+    return NeedsLowResource(hz, read(gestaltPhysicalRAMSize), partition, fallback);
+}
+
+} // namespace
+
+bool LowResource()
+{
+    static const bool enabled = DetectLowResource();
+    return enabled;
+}
+} // namespace classic
 #endif
 
 namespace verity::classic {
