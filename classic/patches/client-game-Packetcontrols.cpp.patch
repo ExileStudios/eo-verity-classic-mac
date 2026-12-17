@@ -1,0 +1,42 @@
+--- a/client/game/Packetcontrols.cpp
++++ b/client/game/Packetcontrols.cpp
+@@ -4,4 +4,6 @@
+ #include "Tmainform.h"
+ #include "Ctrl_menu.h"
++#include "Gfx_menu.h"
++#include <classic/LowResource.h>
+ #include "Packetoperations.h"
+ #include "Packetproces.h"
+@@ -210,6 +212,10 @@
+                             reply = reply + EncodeNumber(player_id, 2);
+                             is_initialized = true;
+-                            ShowPendingScreen();
++                            // The server's acceptance deadline runs while the SE loads the form.
++                            if (!classic::LowResource())
++                                ShowPendingScreen();
+                             SendPacket(AC_CONFIRM, OP_SECURITY, reply);
++                            if (classic::LowResource())
++                                ShowPendingScreen();
+                         }
+                     }
+@@ -790,5 +796,9 @@
+             MainForm->edits->Clear();
+             MainForm->net_client->login_failure_count = 0;
+-            MainForm->gfx->LoadLoginScreen();
++            if (classic::LowResource() && MainForm->animation->GetSubState() == MenuScreen_Main &&
++                MainForm->gfx->menu->background->Created && MainForm->gfx->menu->lower_panel->Created)
++                MainForm->gfx->menu->DrawLowerPanelOnBackground(266, 284);
++            else
++                MainForm->gfx->LoadLoginScreen();
+             // Without the soft keypad the login form has a name box and a password box.
+             // With it, only the name box; the password is entered on the keypad screen.
+@@ -916,7 +926,8 @@
+             if (!MainForm->animation->credits->is_running)
+             {
+                 MainForm->edits->Clear();
+-                MainForm->gfx->LoadMainMenuScreen(false);
++                if (MainForm->animation->GetSubState() != MenuScreen_Main)
++                    MainForm->gfx->LoadMainMenuScreen(false);
+                 MainForm->animation->SetSubState(MenuScreen_Main);
+             }
+             char menu_message_shown = false;
