@@ -26,7 +26,22 @@ int main()
     display.UnlockRaw();
     assert(display.Get(2, 0) == 0xFEFEFE);
 
+    PixelBuffer sheet(257, 256, kFormatRgb555);
+    for (int y = 0; y < 256; ++y)
+        for (int x = 0; x < 256; ++x)
+            sheet.Set(x + 1, y, (y << 8) | x);
     for (const auto format : {kFormatRgb565, kFormatXrgb32}) {
+        PixelBuffer target(256, 257, format);
+        target.Fill(0, 0, 256, 257, 0x1234);
+        assert(CopyRgb555(target, -1, 1, sheet));
+        assert(target.Get(0, 0) == 0x1234);
+        for (int y = 0; y < 256; ++y)
+            for (int x = 0; x < 256; ++x) {
+                const auto colour = ToColorRef(sheet.Get(x + 1, y), sheet.format());
+                assert(target.Get(x, y + 1) == FromColorRef(colour, format));
+            }
+        assert(!CopyRgb555(target, 0, 0, dib));
+
         PixelBuffer image(13, 7, format);
         PixelBuffer screen(16, 12, format);
         image.Fill(1, 1, 12, 6, 0x1234);

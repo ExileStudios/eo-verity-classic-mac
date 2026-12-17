@@ -159,6 +159,8 @@ if(VERITY_SMALL_MEMORY)
     endif()
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL RetroPPC)
+    set_property(SOURCE "${GAME_ROOT}/platform/src/legacy/Graphics.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
     # libstdc++'s locale facet ids, as strong data (src/LibraryIds.c).
     list(APPEND BACKEND_SOURCES src/LibraryIds.c)
     set_source_files_properties(src/LibraryIds.c PROPERTIES COMPILE_OPTIONS "-fno-zero-initialized-in-bss")

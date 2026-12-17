@@ -269,6 +269,33 @@ std::string TakeSlowCopies()
 }
 #endif
 
+#if !defined(VERITY_MONO_SURFACES)
+bool CopyRgb555(PixelBuffer& dest, int x, int y, const PixelBuffer& source)
+{
+    if (source.format() != kFormatRgb555 || (dest.format() != kFormatXrgb32 && dest.format() != kFormatRgb565))
+        return false;
+    const Rect area = Intersect({x, y, x + source.width(), y + source.height()}, Bounds(dest));
+    const bool wide = dest.format() == kFormatXrgb32;
+    for (int row = area.top; row < area.bottom; ++row) {
+        const auto* in = source.Row(row - y) + 2 * (area.left - x);
+        auto* out = dest.Row(row) + area.left * dest.format().BytesPerPixel();
+        for (int col = area.left; col < area.right; ++col, in += 2) {
+            const unsigned pixel = in[0] | (in[1] << 8);
+            if (wide) {
+                const unsigned rgb = ((pixel & 0x7C00U) << 9) | ((pixel & 0x03E0U) << 6) | ((pixel & 0x1FU) << 3);
+                StoreAt<std::uint32_t>(out, rgb | ((rgb >> 5) & 0x070707U));
+                out += 4;
+            } else {
+                // Green gains one bit in 565: repeat its high bit in the new low position.
+                StoreAt<std::uint16_t>(out, ((pixel & 0x7FE0U) << 1) | ((pixel >> 4) & 0x20U) | (pixel & 0x1FU));
+                out += 2;
+            }
+        }
+    }
+    return true;
+}
+#endif
+
 void Blend565(PixelBuffer& dest, int x, int y, const PixelBuffer& source, Rect from, std::optional<int> alpha)
 {
     if (from.Empty() || !Contains(source, from) || x <= -from.Width() || y <= -from.Height() || x >= dest.width() ||
