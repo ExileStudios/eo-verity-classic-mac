@@ -1001,7 +1001,7 @@ static int InstalledFile(const char *path)
            !(info.hFileInfo.ioFlAttrib & ioDirMask) && info.hFileInfo.ioFlLgLen > 0;
 }
 
-static int Install(short volume, short count, char *buffer, Lz4Stream *stream)
+static int Install(short volume, short count, char *buffer, Lz4Stream *stream, OSErr *last_disk_error)
 {
     short number;
     long data;
@@ -1040,22 +1040,24 @@ static int Install(short volume, short count, char *buffer, Lz4Stream *stream)
             ShowStatus("Could not flush the target drive.");
             goto done;
         }
-        if (number == count)
-            break;
         error = Eject(NULL, volume);
         if (error == noErr && number > 1) {
             /* Disk 1 still has the installer's open resource fork. */
             error = UnmountVol(NULL, volume);
             if (error == nsvErr)
                 error = noErr;
-            if (error != noErr) {
+            if (error != noErr && number < count) {
                 ShowStatus("Could not clear the previous disk from the volume list (error %d).", error);
                 goto done;
             }
         }
-        volume = NextDisk(error, number + 1, count);
-        if (!volume)
-            goto done;
+        if (number == count)
+            *last_disk_error = error;
+        else {
+            volume = NextDisk(error, number + 1, count);
+            if (!volume)
+                goto done;
+        }
     }
     if (split.asset.piece) {
         ShowStatus("A data file is missing its last disk part.");
@@ -1087,6 +1089,7 @@ int main(void)
     Lz4Stream stream;
     char *buffer;
     short count, volume;
+    OSErr last_disk_error = noErr;
     int ok;
     InitGraf(&qd.thePort);
     InitFonts();
@@ -1122,7 +1125,7 @@ int main(void)
     stream.packed = (unsigned char *)NewPtr(kPackedChunk);
     ok = buffer && stream.raw && stream.packed;
     if (ok)
-        ok = Install(volume, count, buffer, &stream);
+        ok = Install(volume, count, buffer, &stream, &last_disk_error);
     else
         ShowStatus("Not enough memory.");
     if (stream.packed)
@@ -1136,7 +1139,10 @@ int main(void)
             ShowStatus("Could not flush the target drive.");
         ok = 0;
     }
-    if (ok)
+    if (ok && last_disk_error != noErr)
+        ShowStatus("Done. Could not release the last disk (error %d).\rEject it in Finder if still mounted.",
+                   last_disk_error);
+    else if (ok)
         ShowStatus("Done. Open VerityClassic on the hard drive to play.");
     WaitToQuit();
     return ok ? 0 : 1;
