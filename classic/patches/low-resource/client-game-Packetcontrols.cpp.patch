@@ -1,0 +1,9 @@
+--- a/client/game/Packetcontrols.cpp
++++ b/client/game/Packetcontrols.cpp
+@@ -840,4 +840,6 @@
+             if (MainForm->animation->GetScreenMode() == ScreenMode_Menu)
+             {
++                if (classic::LowResource() && MainForm->animation->menu->is_loading_world)
++                    MainForm->gfx->FreeGameGraphics();
+                 MainForm->animation->menu->SetEnteringGame(false);
+                 MainForm->animation->menu->is_loading_world = false;

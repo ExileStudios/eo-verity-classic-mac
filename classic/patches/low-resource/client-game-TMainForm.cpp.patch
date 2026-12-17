@@ -8,6 +8,14 @@
  {
 +    const bool saver = classic::LowResource();
      if (!PrimarySurface->Created)
+@@ -929,2 +931,7 @@
+         gfx->interface_graphics->SaveScreenshot();
++    if (saver && !classic::AdvanceWorldLoad())
++    {
++        Done = true;
++        return;
++    }
+     if (animation->GetScreenMode() == ScreenMode_Game)
 @@ -1056,2 +1063,6 @@
                      first_y = 0;
 +                const classic::TileSpan columns{first_x, std::min(last_x, map->GetWidth())};
@@ -164,3 +172,21 @@
          flip_needed = true;
          OffscreenSurface->BltFast(0, 0, gfx->menu->background, &gfx->menu->background_rect, DDBLTFAST_WAIT);
          if (animation->GetSubState() == MenuScreen_Main || animation->GetSubState() == MenuScreen_Credits ||
+@@ -3084,4 +3143,6 @@
+                             draw_canvas->TextOut(410, 341, MainForm->strings->GetText(GameText_Wait));
+                     }
++                    if (!saver)
++                    {
+                     draw_canvas->Brush->Color = clBlack;
+                     draw_canvas->Brush->Style = bsClear;
+@@ -3128,4 +3189,5 @@
+                             break;
+                     }
++                    }
+                     draw_canvas->Handle = 0;
+                 }
+@@ -3135,3 +3197,3 @@
+                 OffscreenSurface->ReleaseDC(loading_text_dc);
+-                if (animation->menu->IsRequestDelayDone())
++                if (!saver && animation->menu->IsRequestDelayDone())
+                     net_client->sender->RequestGameData();

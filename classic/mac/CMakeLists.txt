@@ -137,6 +137,7 @@ set(BACKEND_SOURCES
     src/PosixStubs.c
     src/LibraryFixes.cpp
     src/MapPrefetch.cpp
+    src/WorldLoad.cpp
     src/gfx/PixelBuffer.cpp
     src/gfx/RelocatableBytes.cpp
     src/gfx/Blit.cpp
@@ -289,7 +290,7 @@ endif()
 # small-memory build lets the map's graphics go when the heap runs low (src/GameMemory.cpp): both game units. The
 # map's ground is kept between passes on those screens (src/GroundCache.cpp).
 target_sources(VerityClassic PRIVATE src/ScreenLayout.cpp src/ScreenPhase.cpp src/GameMemory.cpp src/GroundCache.cpp)
-set_source_files_properties(src/ScreenPhase.cpp src/GameMemory.cpp src/Menu.cpp
+set_source_files_properties(src/ScreenPhase.cpp src/GameMemory.cpp src/Menu.cpp src/WorldLoad.cpp
     PROPERTIES COMPILE_OPTIONS
     "-include;${VERITY_ROOT}/compat/core/vcl/legacy_prelude.h;-DVERITY_LEGACY_STDIO")
 

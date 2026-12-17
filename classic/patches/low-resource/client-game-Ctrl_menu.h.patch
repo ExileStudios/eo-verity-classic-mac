@@ -1,0 +1,14 @@
+--- a/client/game/Ctrl_menu.h
++++ b/client/game/Ctrl_menu.h
+@@ -3,4 +3,5 @@
+ 
+ #include <Classes.hpp>
++#include <classic/WorldLoad.h>
+ #define DEFAULT_FORM_X 140
+ #define DEFAULT_FORM_Y 120
+@@ -119,4 +120,5 @@
+     int thumb_grab_offset;
+     int request_delay_ticks;
++    classic::WorldLoad world_load;
+     char is_entering_game;
+     char map_needed;

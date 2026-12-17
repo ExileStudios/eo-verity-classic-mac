@@ -1,0 +1,120 @@
+--- a/client/game/Gfxprotection.cpp
++++ b/client/game/Gfxprotection.cpp
+@@ -565,49 +565,83 @@
+ // Loads the game screen: buttons and boxes from the menu graphics file, then every interface sheet and background
+ // from the interface file.
+-void GfxController::LoadGameGraphics()
++void GfxController::LoadGameGraphics(classic::WorldPart part)
+ {
+-    HMODULE menu_library = LoadLibraryA(GetGfxFileName(GfxLibrary_MenuInterface).c_str());
++    using classic::WorldPart;
++    struct Library
++    {
++        HMODULE handle;
++        ~Library() { FreeLibrary(handle); }
++    };
++    const bool all = part == WorldPart::All;
++    HMODULE menu_library = all || part == WorldPart::Menu ?
++        LoadLibraryA(GetGfxFileName(GfxLibrary_MenuInterface).c_str()) : NULL;
++    if (part == WorldPart::Menu && !menu_library)
++        throw Classes::EResNotFound("Could not open the menu graphics library.");
+     if (menu_library)
+     {
++        Library release{menu_library};
+         int menu_library_copy = (int)menu_library;
+         game->LoadButtonSheet(menu_library_copy, MenuBitmap_SmallButtons);
+         game->LoadMessageBoxBackground(menu_library_copy, MenuBitmap_GameMessageBox);
+         game->LoadTextBoxBackground(menu_library_copy, MenuBitmap_TextBoxBackground);
+-        FreeLibrary(menu_library);
+     }
++    if (part == WorldPart::Menu)
++        return;
+     HMODULE interface_library = LoadLibraryA(GetGfxFileName(INTERFACE_GFX_FILE).c_str());
+-    if (menu_library)
++    if (!all && !interface_library)
++        throw Classes::EResNotFound("Could not open the interface graphics library.");
++    if (!all || menu_library)
+     {
++        Library release{interface_library};
+         int interface_library_copy = (int)interface_library;
+-        interface_graphics->LoadHudBackground(interface_library_copy, InterfaceBitmap_HudBackground);
+-        interface_graphics->LoadClockBackground(interface_library_copy, InterfaceBitmap_ClockBackground);
+-        interface_graphics->LoadTooltipBackground(interface_library_copy, InterfaceBitmap_TooltipBackground);
+-        interface_graphics->LoadChatInputBackground(interface_library_copy, InterfaceBitmap_ChatInputBackground);
+-        interface_graphics->LoadSmallIcons(interface_library_copy, InterfaceBitmap_SmallIcons);
+-        interface_graphics->LoadChatTabs(interface_library_copy, InterfaceBitmap_ChatTabs);
+-        interface_graphics->LoadCornerButton(interface_library_copy, InterfaceBitmap_CornerButton);
+-        interface_graphics->LoadChatModeIcons(interface_library_copy, InterfaceBitmap_ChatModeIcons);
+-        interface_graphics->LoadTabButtons(interface_library_copy, InterfaceBitmap_TabButtons);
+-        interface_graphics->LoadListIcons(interface_library_copy, InterfaceBitmap_ListIcons);
+-        interface_graphics->LoadHudFrame(interface_library_copy, InterfaceBitmap_HudFrame);
+-        interface_graphics->LoadHudLeftFrame(interface_library_copy, InterfaceBitmap_HudLeftFrame);
+-        interface_graphics->LoadHudTopFrame(interface_library_copy, InterfaceBitmap_HudTopFrame);
+-        interface_graphics->LoadTileCursor(interface_library_copy, InterfaceBitmap_TileCursor);
+-        interface_graphics->LoadControlSheet(interface_library_copy, InterfaceBitmap_ControlSheet);
+-        interface_graphics->LoadScrollIcons(interface_library_copy, InterfaceBitmap_ScrollIcons);
+-        interface_graphics->LoadMapLoadingBox(interface_library_copy, InterfaceBitmap_MapLoadingBox);
+-        interface_graphics->LoadEmoteSheet(interface_library_copy, InterfaceBitmap_EmoteSheet);
+-        interface_graphics->LoadWeaponEffects(interface_library_copy, InterfaceBitmap_WeaponEffects);
+-        interface_graphics->LoadGroupIcons(interface_library_copy, InterfaceBitmap_GroupIcons);
+-        interface_graphics->LoadMinimapTiles(interface_library_copy, InterfaceBitmap_MinimapTiles);
+-        interface_graphics->LoadStatusIcons(interface_library_copy, InterfaceBitmap_StatusIcons);
+-        interface_graphics->LoadHudSheet(interface_library_copy, InterfaceBitmap_HudSheet);
+-        interface_graphics->LoadPanelBackground(interface_library_copy, PanelBackground_Status);
+-        game->LoadPopupMenu(interface_library_copy, InterfaceBitmap_PopupMenu);
+-        game->LoadPaperdollBackground(interface_library_copy, InterfaceBitmap_PaperdollBackground);
+-        game->LoadInputBoxBackground(interface_library_copy, InterfaceBitmap_InputBoxBackground);
+-        game->LoadListBoxBackground(interface_library_copy, InterfaceBitmap_ListBoxBackground);
+-        game->LoadBookBackground(interface_library_copy, InterfaceBitmap_BookBackground);
++        if (all || part == WorldPart::Background)
++            interface_graphics->LoadHudBackground(interface_library_copy, InterfaceBitmap_HudBackground);
++        if (all || part == WorldPart::Controls)
++        {
++            interface_graphics->LoadClockBackground(interface_library_copy, InterfaceBitmap_ClockBackground);
++            interface_graphics->LoadTooltipBackground(interface_library_copy, InterfaceBitmap_TooltipBackground);
++            interface_graphics->LoadChatInputBackground(interface_library_copy, InterfaceBitmap_ChatInputBackground);
++            interface_graphics->LoadSmallIcons(interface_library_copy, InterfaceBitmap_SmallIcons);
++            interface_graphics->LoadChatTabs(interface_library_copy, InterfaceBitmap_ChatTabs);
++            interface_graphics->LoadCornerButton(interface_library_copy, InterfaceBitmap_CornerButton);
++            interface_graphics->LoadChatModeIcons(interface_library_copy, InterfaceBitmap_ChatModeIcons);
++        }
++        if (all || part == WorldPart::Frames)
++        {
++            interface_graphics->LoadTabButtons(interface_library_copy, InterfaceBitmap_TabButtons);
++            interface_graphics->LoadListIcons(interface_library_copy, InterfaceBitmap_ListIcons);
++            interface_graphics->LoadHudFrame(interface_library_copy, InterfaceBitmap_HudFrame);
++            interface_graphics->LoadHudLeftFrame(interface_library_copy, InterfaceBitmap_HudLeftFrame);
++            interface_graphics->LoadHudTopFrame(interface_library_copy, InterfaceBitmap_HudTopFrame);
++            interface_graphics->LoadTileCursor(interface_library_copy, InterfaceBitmap_TileCursor);
++        }
++        if (all || part == WorldPart::Icons)
++        {
++            interface_graphics->LoadControlSheet(interface_library_copy, InterfaceBitmap_ControlSheet);
++            interface_graphics->LoadScrollIcons(interface_library_copy, InterfaceBitmap_ScrollIcons);
++            interface_graphics->LoadMapLoadingBox(interface_library_copy, InterfaceBitmap_MapLoadingBox);
++        }
++        if (all || part == WorldPart::Emotes)
++            interface_graphics->LoadEmoteSheet(interface_library_copy, InterfaceBitmap_EmoteSheet);
++        if (all || part == WorldPart::Effects)
++            interface_graphics->LoadWeaponEffects(interface_library_copy, InterfaceBitmap_WeaponEffects);
++        if (all || part == WorldPart::Panels)
++        {
++            interface_graphics->LoadGroupIcons(interface_library_copy, InterfaceBitmap_GroupIcons);
++            interface_graphics->LoadMinimapTiles(interface_library_copy, InterfaceBitmap_MinimapTiles);
++            interface_graphics->LoadStatusIcons(interface_library_copy, InterfaceBitmap_StatusIcons);
++            interface_graphics->LoadHudSheet(interface_library_copy, InterfaceBitmap_HudSheet);
++            interface_graphics->LoadPanelBackground(interface_library_copy, PanelBackground_Status);
++            game->LoadPopupMenu(interface_library_copy, InterfaceBitmap_PopupMenu);
++        }
++        if (all || part == WorldPart::Paperdoll)
++            game->LoadPaperdollBackground(interface_library_copy, InterfaceBitmap_PaperdollBackground);
++        if (all || part == WorldPart::Lists)
++        {
++            game->LoadInputBoxBackground(interface_library_copy, InterfaceBitmap_InputBoxBackground);
++            game->LoadListBoxBackground(interface_library_copy, InterfaceBitmap_ListBoxBackground);
++        }
++        if (all || part == WorldPart::Book)
++            game->LoadBookBackground(interface_library_copy, InterfaceBitmap_BookBackground);
+-        FreeLibrary(interface_library);
+     }
+ }

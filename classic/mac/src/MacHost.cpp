@@ -33,6 +33,7 @@
 #endif
 #include <classic/RenderBudget.h>
 #include <classic/ScreenLayout.h>
+#include <classic/WorldLoad.h>
 #if defined(VERITY_TRACE)
 #include <cctype>
 #include <cstdio>
@@ -828,6 +829,15 @@ struct MacHost::Impl {
     {
         ScreenPiece next[kMostPieces];
         const ScreenPhase phase = ScreenPhaseNow();
+        // Offscreen sheet loads can invalidate the display without drawing the loading popup again.
+        if (phase == ScreenPhase::kCharacterSelect && phase == last_phase && !::classic::PopupCount() &&
+            ::classic::LowResource() && ::classic::ShowingWorldLoad()) {
+            if (copy_all) {
+                copy_all = false;
+                CopyToWindow(0, 0, static_cast<short>(view_height), static_cast<short>(view_width));
+            }
+            return;
+        }
         // In the game, a Present with no map pass since the last one (a line of text drawn between frames: the
         // status line's clock) saw none of the windows the game draws each pass; its pieces stay as they were. Built
         // afresh, an open chest flickered between its own piece and a clipped view of it in the map's.

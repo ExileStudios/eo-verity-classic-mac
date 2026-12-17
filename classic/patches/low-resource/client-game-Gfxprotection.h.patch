@@ -1,0 +1,15 @@
+--- a/client/game/Gfxprotection.h
++++ b/client/game/Gfxprotection.h
+@@ -1,4 +1,5 @@
+ #ifndef GfxprotectionH
+ #define GfxprotectionH
++#include <classic/WorldLoad.h>
+ 
+ enum TileBitmap
+@@ -247,5 +248,5 @@
+     void LoadChestGraphics();
+     void LoadMenuGraphics(char single_panel);
+-    void LoadGameGraphics();
++    void LoadGameGraphics(classic::WorldPart part = classic::WorldPart::All);
+     void LoadSkillPanel();
+     void LoadSpellPanel();

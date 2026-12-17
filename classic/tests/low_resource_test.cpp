@@ -2,6 +2,7 @@
 #include <classic/GameClock.h>
 #include <classic/Menu.h>
 #include <classic/RenderBudget.h>
+#include <classic/WorldLoad.h>
 
 #include "../mac/src/Settings.h"
 
@@ -41,11 +42,75 @@ void ReplayedActions()
     assert(now() == wall + 17);
 }
 
+void WorldEntry(bool map_missing)
+{
+    using namespace classic;
+    struct Menu {
+        WorldLoad world;
+        bool entering = false;
+        int request_delay_ticks = 0;
+        std::uint32_t now = 0xfffffff0;
+
+        bool IsEnteringGame() const { return entering; }
+        bool IsRequestDelayDone()
+        {
+            if (!request_delay_ticks || !world.DelayDone(now))
+                return false;
+            request_delay_ticks = 0;
+            return true;
+        }
+    } menu;
+    std::vector<WorldPart> parts;
+    int downloads = 0;
+    int enters = 0;
+    const auto request = [&] {
+        if (map_missing)
+            ++downloads;
+        else
+            ++enters;
+    };
+    const auto advance = [&] {
+        return menu.world.Advance(menu,
+                                  !menu.entering ? 1
+                                  : map_missing  ? 2
+                                                 : 3,
+                                  map_missing, request, [&](WorldPart part) { parts.push_back(part); });
+    };
+    assert(advance());
+    assert(!advance() && parts.empty() && !downloads && !enters);
+    menu.entering = true;
+    menu.request_delay_ticks = 1;
+    menu.world.request_started = menu.now;
+    assert(advance() && parts.empty());
+    menu.now += 23;
+    assert(!advance() && !downloads && !enters);
+    menu.now++;
+    if (map_missing) {
+        assert(!advance() && downloads == 1 && parts.empty());
+        assert(!advance() && parts.size() == 1 && downloads == 1);
+        map_missing = false;
+        menu.request_delay_ticks = 1;
+        menu.world.request_started = menu.now;
+        assert(advance());
+        menu.now += 24;
+    }
+    for (int pass = 0; pass < 20; ++pass) {
+        const auto prior = parts.size();
+        assert(!advance() && parts.size() <= prior + 1);
+        if (enters)
+            assert(parts.back() == WorldPart::Social);
+    }
+    assert(parts.front() == WorldPart::Surfaces && parts.back() == WorldPart::Social);
+    assert(enters == 1);
+}
+
 } // namespace
 
 int main()
 {
     ReplayedActions();
+    WorldEntry(true);
+    WorldEntry(false);
     using namespace classic;
     constexpr unsigned long mb = 1024 * 1024;
     assert(NeedsLowResource(8000000, 4 * mb, 3328 * 1024, true));

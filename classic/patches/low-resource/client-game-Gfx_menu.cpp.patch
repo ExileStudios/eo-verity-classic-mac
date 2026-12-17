@@ -1,0 +1,9 @@
+--- a/client/game/Gfx_menu.cpp
++++ b/client/game/Gfx_menu.cpp
+@@ -109,5 +109,5 @@
+     slot_icons->GetSurfaceDesc(surface_desc);
+     slot_icons->Create(surface_desc, MainForm->Dx_Draw1);
+-    surface_desc->Width = 880;
++    surface_desc->Width = classic::LowResource() ? 220 : 880;
+     surface_desc->Height = 127;
+     animation_sheet->GetSurfaceDesc(surface_desc);

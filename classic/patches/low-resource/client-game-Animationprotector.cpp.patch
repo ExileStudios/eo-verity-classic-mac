@@ -1,0 +1,9 @@
+--- a/client/game/Animationprotector.cpp
++++ b/client/game/Animationprotector.cpp
+@@ -456,5 +456,5 @@
+     if (animating)
+         frame_counter++;
+-    if (MainForm->animation->menu->is_loading_world)
++    if (MainForm->animation->menu->is_loading_world && !classic::LowResource())
+     {
+         MainForm->animation->menu->loading_frame++;
