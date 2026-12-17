@@ -774,6 +774,8 @@ struct MacHost::Impl {
     short modifiers = 0;
     bool suspended = false;
     Point mouse{-1, -1};
+    Point frame_mouse{-1, -1};
+    bool remap_mouse = false;
     bool mouse_down = false;
     std::uint32_t start_ticks = 0;
     bool exit_sent = false;
@@ -852,6 +854,7 @@ struct MacHost::Impl {
         if (moved) {
             std::copy(next, next + count, pieces);
             piece_count = count;
+            remap_mouse = true;
         }
         int top = view_height;
         int bottom = 0;
@@ -1353,6 +1356,7 @@ void MacHost::SetViewportOrigin(int x, int y)
     impl_->origin_x = x;
     impl_->origin_y = y;
     impl_->copy_all = true;
+    impl_->remap_mouse = true;
 }
 
 std::uint64_t MacHost::NowMs()
@@ -1868,14 +1872,19 @@ std::vector<host::Event> MacHost::PollEvents()
 #endif
     Point mouse;
     GetMouse(&mouse);
-    if (mouse.h != impl_->mouse.h || mouse.v != impl_->mouse.v) {
+    if (impl_->remap_mouse || mouse.h != impl_->mouse.h || mouse.v != impl_->mouse.v) {
+        impl_->remap_mouse = false;
         impl_->mouse = mouse;
         host::Event move;
-        move.type = host::EventType::kMouseMove;
         impl_->ScreenToFrame(mouse.h, mouse.v, &move.x, &move.y);
-        move.shift = ShiftBits(impl_->modifiers) | (impl_->mouse_down ? host::kShiftLeft : 0U);
-        move.time_ms = now;
-        events.push_back(move);
+        if (move.x != impl_->frame_mouse.h || move.y != impl_->frame_mouse.v) {
+            impl_->frame_mouse.h = static_cast<short>(move.x);
+            impl_->frame_mouse.v = static_cast<short>(move.y);
+            move.type = host::EventType::kMouseMove;
+            move.shift = ShiftBits(impl_->modifiers) | (impl_->mouse_down ? host::kShiftLeft : 0U);
+            move.time_ms = now;
+            events.push_back(move);
+        }
     }
     SetPort(saved);
     if (!g_notice.empty() && g_notice_duration != 0 && TickCount() - g_notice_at >= g_notice_duration)
