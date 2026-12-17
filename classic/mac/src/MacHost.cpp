@@ -755,13 +755,6 @@ struct MacHost::Impl {
     // The viewport's top left in the game's client area (the frame's middle columns on a screen narrower than it).
     int origin_x = 0;
     int origin_y = 0;
-    // The client area's top left in the frame Present is given: (0, 0) in the game's full-screen mode; windowed
-    // (setup.ini's Fullscreen=off), the form's place on Verity's 640 x 500 desktop below its 20-pixel caption, as
-    // SdlHost shows it. The window shows the client area, and mouse positions are the client area's, which is what
-    // the game takes in both modes. Shown from the frame's top instead, the windowed game came out under a white bar
-    // 20 pixels high, its bottom rows cut off and every click 20 pixels above what the pointer showed.
-    int client_x = 0;
-    int client_y = 0;
     // The window's picture as 1 bit a pixel, kept between frames: a Present copies only what changed.
     BitMap mono{};
     std::vector<unsigned char> mono_bits;
@@ -817,8 +810,7 @@ struct MacHost::Impl {
         *y = v + origin_y;
     }
 
-    // The pieces for this frame (the game's screen and the windows it drew), each converted where the frame changed
-    // (all of them when the pieces changed), and the screen's changed part copied to the window.
+    // The pieces and mouse coordinates are relative to the game; the windowed primary also contains the caption.
     void PresentPieces(const gfx::PixelBuffer& frame, const gfx::Rect& area)
     {
         ScreenPiece next[kMostPieces];
@@ -862,8 +854,12 @@ struct MacHost::Impl {
         int right = 0;
         for (int i = 0; i < piece_count; ++i) {
             const ScreenPiece& piece = pieces[i];
-            const int bytes = std::min((piece.width + 7) / 8, (view_width - piece.dst_x) / 8);
-            const int rows = std::min<int>(piece.height, view_height - piece.dst_y);
+            const int bytes = std::min({(piece.width + 7) / 8, (view_width - piece.dst_x) / 8,
+                                        (area.Width() - piece.src_x + 7) / 8});
+            const int rows = std::min({static_cast<int>(piece.height), view_height - piece.dst_y,
+                                       area.Height() - piece.src_y});
+            if (bytes <= 0 || rows <= 0)
+                continue;
             KeptPicture& kept = kept_pictures[i];
             const bool same_place = kept.piece.src_x == piece.src_x && kept.piece.src_y == piece.src_y &&
                                     kept.piece.width == piece.width && kept.piece.height == piece.height &&
@@ -885,23 +881,19 @@ struct MacHost::Impl {
                 }
                 continue;
             }
-            const int x0 = piece.src_x;
+            const int x0 = area.left + piece.src_x;
             const int x1 = x0 + bytes * 8;
-            int y0 = piece.src_y;
-            int y1 = std::min<int>(piece.src_y + piece.height, frame.height() - client_y);
+            const int y0 = area.top + piece.src_y;
+            const int y1 = y0 + rows;
             // A small piece off the game's screen keeps its picture, for when a window covers its part of the frame.
             if (i > 0 && phase != ScreenPhase::kGame && rows > 0 && bytes > 0 && rows * bytes <= 1024) {
                 kept.piece = piece;
                 kept.bits.resize(static_cast<std::size_t>(rows * bytes));
             }
-            if (!moved) {
-                if (area.right <= x0 || area.left >= x1)
-                    continue;
-                y0 = std::max<int>(y0, area.top);
-                y1 = std::min<int>(y1, area.bottom);
-            }
-            for (int y = y0; y < y1; ++y) {
-                const int screen_y = piece.dst_y + y - piece.src_y;
+            int first_row = y0;
+            int end_row = y1;
+            for (int y = first_row; y < end_row; ++y) {
+                const int screen_y = piece.dst_y + y - y0;
                 unsigned char* out =
                     mono_bits.data() + static_cast<std::size_t>(screen_y) * mono.rowBytes + piece.dst_x / 8;
                 if (ConvertRowTo(frame, y, x0, x1, out)) {
@@ -928,28 +920,31 @@ struct MacHost::Impl {
         }
     }
 
-    // The client area's 565 pixels at row y, columns [x0, x1), as QuickDraw's 555 in the colour map.
-    void ConvertColourRow(const gfx::PixelBuffer& frame, int y, int x0, int x1)
+    // The frame's pixels at row y, columns [x0, x1), as QuickDraw's 555 in the colour map.
+    bool ConvertColourRow(const gfx::PixelBuffer& frame, int y, int x0, int x1, int row, int column)
     {
-        std::uint16_t* out = colour_bits.data() + static_cast<std::size_t>(y - origin_y) * view_width + (x0 - origin_x);
-        y += client_y;
-        x1 += client_x;
-        x0 += client_x;
+        std::uint16_t* out = colour_bits.data() + static_cast<std::size_t>(row) * view_width + column;
+        unsigned changed = 0;
+        const auto put = [&](std::uint16_t pixel) {
+            changed |= *out ^ pixel;
+            *out++ = pixel;
+        };
         if (frame.format().bits_per_pixel == 32) {
-            // A windowed display's XRGB32 (TDx_Draw::Create): blue, green, red, unused, in Verity's byte order.
+            // Native 0x00RRGGBB on both 68k and PowerPC: unused, red, green, blue.
             const std::uint8_t* pixel = frame.Row(y) + static_cast<std::ptrdiff_t>(x0) * 4;
             for (int x = x0; x < x1; ++x, pixel += 4)
-                *out++ = static_cast<std::uint16_t>((pixel[2] >> 3) << 10 | (pixel[1] >> 3) << 5 | pixel[0] >> 3);
-            return;
+                put(static_cast<std::uint16_t>((pixel[1] >> 3) << 10 | (pixel[2] >> 3) << 5 | pixel[3] >> 3));
+            return changed != 0;
         }
         const bool native = frame.format().storage == gfx::PixelFormat::kNative16;
         const std::uint8_t* in = frame.Row(y) + static_cast<std::ptrdiff_t>(x0) * 2;
         const bool is555 = frame.format().green_mask == 0x03E0U;
         for (int x = x0; x < x1; ++x, in += 2) {
-            const unsigned value = native ? (static_cast<unsigned>(in[0]) << 8 | in[1])
-                                          : (static_cast<unsigned>(in[1]) << 8 | in[0]);
-            *out++ = static_cast<std::uint16_t>(is555 ? value : (((value >> 1) & 0x7FE0U) | (value & 0x1FU)));
+            const unsigned value =
+                native ? (static_cast<unsigned>(in[0]) << 8 | in[1]) : (static_cast<unsigned>(in[1]) << 8 | in[0]);
+            put(static_cast<std::uint16_t>(is555 ? value : (((value >> 1) & 0x7FE0U) | (value & 0x1FU))));
         }
+        return changed != 0;
     }
 
     void CopyColourToWindow(short top, short left, short bottom, short right)
@@ -989,26 +984,22 @@ struct MacHost::Impl {
         luminance_format = format;
     }
 
-    // The client area's pixels at row y, columns [x0, x1) (x0 a multiple of 8 from the viewport's edge), dithered
-    // into the mono bitmap. Returns true when any byte changed.
-    bool ConvertRow(const gfx::PixelBuffer& frame, int y, int x0, int x1)
-    {
-        const int row_bytes = mono.rowBytes;
-        return ConvertRowTo(frame, y, x0, x1,
-                            mono_bits.data() + static_cast<std::size_t>(y - origin_y) * row_bytes + (x0 - origin_x) / 8);
-    }
-
-    // The same into the mono bitmap's bytes from `out` (a piece of the layout: anywhere on the screen).
+    // Write [x0, x1) into the mono bitmap; true when any byte changed.
     bool ConvertRowTo(const gfx::PixelBuffer& frame, int y, int x0, int x1, unsigned char* out)
     {
-        y += client_y;
-        x0 += client_x;
-        x1 += client_x;
         const int frame_width = frame.width();
         bool changed = false;
         if (frame.mono()) {
             // The frame's ink plane is already the picture: copy its bits, shifted to the viewport's edge.
             const std::uint8_t* ink = frame.InkRow(y);
+            if ((x0 & 7) == 0 && x1 <= frame_width) {
+                const auto size = static_cast<std::size_t>((x1 - x0) >> 3);
+                ink += x0 >> 3;
+                if (std::memcmp(out, ink, size) == 0)
+                    return false;
+                std::memcpy(out, ink, size);
+                return true;
+            }
             for (int x = x0; x < x1; x += 8) {
                 const int byte = x >> 3;
                 const unsigned pair = (static_cast<unsigned>(ink[byte]) << 8) | ink[byte + 1];
@@ -1025,14 +1016,13 @@ struct MacHost::Impl {
         }
         const std::uint8_t* threshold = kBayer[y & 3];
         if (frame.format().bits_per_pixel == 32) {
-            // A windowed display's XRGB32 (TDx_Draw::Create): blue, green, red, unused, in Verity's byte order.
             const std::uint8_t* pixel = frame.Row(y) + static_cast<std::ptrdiff_t>(x0) * 4;
             for (int x = x0; x < x1; x += 8) {
                 unsigned bits = 0;
                 for (int bit = 0; bit < 8; ++bit, pixel += 4) {
                     bits <<= 1;
-                    if (x + bit < frame_width && ((77U * pixel[2] + 150U * pixel[1] + 29U * pixel[0]) >> 8) <
-                                                     threshold[(x + bit) & 3])
+                    if (x + bit < frame_width &&
+                        ((77U * pixel[1] + 150U * pixel[2] + 29U * pixel[3]) >> 8) < threshold[(x + bit) & 3])
                         bits |= 1U; // black
                 }
                 if (*out != bits) {
@@ -1998,34 +1988,39 @@ void MacHost::Present(const gfx::PixelBuffer& frame, const gfx::Rect& area)
         g_script_frame_sum = sum;
     }
 #endif
-    // The display is 16-bit in the game's full-screen mode (TDx_Draw::SetDisplayMode) and XRGB32 windowed
-    // (TDx_Draw::Create).
+    // Full screen and Low Resource Mode use 16-bit surfaces; normal windowed drawing uses XRGB32.
     const int depth = frame.format().bits_per_pixel;
     if (depth != 16 && depth != 32)
         return;
-    if (depth == 16 && !(impl_->luminance_format == frame.format()))
+    if (depth == 16 && !frame.mono() && !impl_->colour && !(impl_->luminance_format == frame.format()))
         impl_->BuildLuminance(frame.format());
 
     Impl& v = *impl_;
-    // `area` is the game's client area in the frame (legacy PresentDisplay): the whole frame full screen, the form
-    // below its caption windowed. From here on, positions are the client area's (Impl::client_x).
-    if (area.left != v.client_x || area.top != v.client_y) {
-        v.client_x = area.left;
-        v.client_y = area.top;
-        v.copy_all = true;
+    if (v.layout) {
+        v.PresentPieces(frame, area);
+        last_present_ms_ = static_cast<std::uint32_t>(TicksToMs(TickCount() - started));
+        return;
     }
-    const gfx::Rect client{0, 0, std::min(area.Width(), frame.width() - area.left),
-                           std::min(area.Height(), frame.height() - area.top)};
-    const int left = std::max(v.origin_x, 0);
-    const int top = std::max(v.origin_y, 0);
-    const int right = std::min(v.origin_x + v.view_width, client.right);
-    const int bottom = std::min(v.origin_y + v.view_height, client.bottom);
+    const int origin_x = area.left + v.origin_x;
+    const int origin_y = area.top + v.origin_y;
+    const int left = std::max(area.left, origin_x);
+    const int top = std::max(area.top, origin_y);
+    const int right = std::min(area.right, origin_x + v.view_width);
+    const int bottom = std::min(area.bottom, origin_y + v.view_height);
     if (v.colour && !frame.mono()) {
         if (left < right && top < bottom) {
-            for (int y = top; y < bottom; ++y)
-                v.ConvertColourRow(frame, y, left, right);
-            v.CopyColourToWindow(static_cast<short>(top - v.origin_y), static_cast<short>(left - v.origin_x),
-                                 static_cast<short>(bottom - v.origin_y), static_cast<short>(right - v.origin_x));
+            int first = bottom;
+            int last = top;
+            for (int y = top; y < bottom; ++y) {
+                if (v.ConvertColourRow(frame, y, left, right, y - origin_y, left - origin_x) || v.copy_all) {
+                    first = std::min(first, y);
+                    last = y + 1;
+                }
+            }
+            v.copy_all = false;
+            if (first < last)
+                v.CopyColourToWindow(static_cast<short>(first - origin_y), static_cast<short>(left - origin_x),
+                                     static_cast<short>(last - origin_y), static_cast<short>(right - origin_x));
 #if defined(VERITY_TRACE)
             if (frames_presented_ == 1)
                 Trace("host: first colour copy, QDError " + std::to_string(QDError()));
@@ -2034,18 +2029,14 @@ void MacHost::Present(const gfx::PixelBuffer& frame, const gfx::Rect& area)
         last_present_ms_ = static_cast<std::uint32_t>(TicksToMs(TickCount() - started));
         return;
     }
-    if (v.layout) {
-        v.PresentPieces(frame, client);
-        last_present_ms_ = static_cast<std::uint32_t>(TicksToMs(TickCount() - started));
-        return;
-    }
     int changed_top = -1;
     int changed_bottom = -1;
     // Whole bytes of the mono bitmap: from the byte holding `left` to the one holding `right - 1`.
-    const int x0 = v.origin_x + ((left - v.origin_x) & ~7);
-    const int x1 = v.origin_x + ((right - v.origin_x + 7) & ~7);
+    const int x0 = origin_x + ((left - origin_x) & ~7);
+    const int x1 = origin_x + ((right - origin_x + 7) & ~7);
     for (int y = top; y < bottom; ++y) {
-        if (v.ConvertRow(frame, y, x0, x1)) {
+        auto* row = v.mono_bits.data() + static_cast<std::size_t>(y - origin_y) * v.mono.rowBytes;
+        if (v.ConvertRowTo(frame, y, x0, x1, row + (x0 - origin_x) / 8)) {
             if (changed_top < 0)
                 changed_top = y;
             changed_bottom = y + 1;
@@ -2055,8 +2046,8 @@ void MacHost::Present(const gfx::PixelBuffer& frame, const gfx::Rect& area)
         v.copy_all = false;
         v.CopyToWindow(0, 0, static_cast<short>(v.view_height), static_cast<short>(v.view_width));
     } else if (changed_top >= 0) {
-        v.CopyToWindow(static_cast<short>(changed_top - v.origin_y), static_cast<short>(x0 - v.origin_x),
-                       static_cast<short>(changed_bottom - v.origin_y), static_cast<short>(x1 - v.origin_x));
+        v.CopyToWindow(static_cast<short>(changed_top - origin_y), static_cast<short>(x0 - origin_x),
+                       static_cast<short>(changed_bottom - origin_y), static_cast<short>(x1 - origin_x));
     }
     last_present_ms_ = static_cast<std::uint32_t>(TicksToMs(TickCount() - started));
 }

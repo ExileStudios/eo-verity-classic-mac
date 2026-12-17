@@ -272,6 +272,14 @@ void Stretch(PixelBuffer& dest, const Rect& dest_rect, const PixelBuffer& source
     const int bytes = source.format().BytesPerPixel();
     // classic: mono buffers take the general loop below (Get and Set).
     const bool any_mono = dest.mono() || source.mono();
+    if (!any_mono && &dest != &source && !options.mirror_left_right && !options.mirror_up_down &&
+        source.format() == dest.format() && source_rect.Width() == dest_width && source_rect.Height() == dest_height) {
+        const int sx = source_rect.left + visible.left - dest_rect.left;
+        const int sy = source_rect.top + visible.top - dest_rect.top;
+        Copy(dest, visible.left, visible.top, source, {sx, sy, sx + visible.Width(), sy + visible.Height()},
+             options.key);
+        return;
+    }
     if (!any_mono && dest.format().BytesPerPixel() == bytes && bytes == 2) {
         StretchRows<std::uint16_t>(dest, dest_rect, source, source_rect, options, visible);
         return;
