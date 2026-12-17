@@ -1,4 +1,5 @@
 #include <classic/CompactInput.h>
+#include <classic/FileProgress.h>
 #include <classic/GameClock.h>
 #include <classic/Menu.h>
 #include <classic/RenderBudget.h>
@@ -104,6 +105,35 @@ void WorldEntry(bool map_missing)
     assert(enters == 1);
 }
 
+void DownloadProgress()
+{
+    verity::classic::FileProgress progress;
+    std::string bytes("\0\0\xff\xff\x05", 5);
+    const std::uint32_t start = 0xfffffff0;
+    assert(!progress.Update(bytes.substr(0, 4), 1005, start));
+    assert(progress.Update(bytes, 1005, start));
+    assert(progress.received == 0 && progress.total == 1000);
+    bytes.resize(405);
+    assert(!progress.Update(bytes, 1005, start + 59));
+    assert(progress.Update(bytes, 1005, start + 60));
+    assert(progress.received == 400);
+    bytes.resize(1020);
+    assert(progress.Update(bytes, 1005, start + 61));
+    assert(progress.received == 1000 && progress.total == 1000);
+
+    bytes[4] = 6;
+    bytes.resize(5);
+    assert(!progress.Update(bytes, 34345, 50));
+    bytes.resize(206);
+    assert(progress.Update(bytes, 34345, 50));
+    assert(progress.received == 200 && progress.total == 34339);
+    bytes[4] = 9;
+    assert(!progress.Update(bytes, 206, 120));
+    bytes[4] = 5;
+    bytes[2] = 0;
+    assert(!progress.Update(bytes, 206, 120));
+}
+
 } // namespace
 
 int main()
@@ -111,6 +141,7 @@ int main()
     ReplayedActions();
     WorldEntry(true);
     WorldEntry(false);
+    DownloadProgress();
     using namespace classic;
     constexpr unsigned long mb = 1024 * 1024;
     assert(NeedsLowResource(8000000, 4 * mb, 3328 * 1024, true));

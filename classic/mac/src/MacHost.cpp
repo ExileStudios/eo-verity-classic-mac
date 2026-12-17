@@ -26,6 +26,7 @@
 #include <new>
 #include <vector>
 
+#include <classic/FileProgress.h>
 #include <classic/MapCull.h>
 #include <classic/MapLoads.h>
 #if defined(VERITY_MONO_SURFACES)
@@ -1177,6 +1178,7 @@ std::string g_notice;
 unsigned long g_notice_at = 0;
 unsigned long g_notice_duration = 0;
 bool g_notice_changed = false;
+FileProgress g_progress;
 
 void SetNotice(const std::string& text, unsigned seconds)
 {
@@ -1194,7 +1196,22 @@ void SetNotice(const std::string& text, unsigned seconds)
 
 void ShowLineNotice(const std::string& text, unsigned seconds)
 {
+    g_progress = {};
     SetNotice(text, seconds);
+}
+
+void ShowFileProgress(std::string_view buffer, int frame_length)
+{
+    if (!g_progress.Update(buffer, frame_length, TickCount()))
+        return;
+    SetNotice("Progress: " + std::to_string(g_progress.received) + "/" + std::to_string(g_progress.total) + " bytes",
+              g_progress.received == g_progress.total ? 1 : 0);
+}
+
+void ClearFileProgress()
+{
+    if (g_progress.total)
+        ShowLineNotice({});
 }
 
 void ScriptNoteData()

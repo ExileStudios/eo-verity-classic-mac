@@ -1,6 +1,24 @@
 --- a/client/game/Packetcontrols.cpp
 +++ b/client/game/Packetcontrols.cpp
-@@ -840,4 +840,6 @@
+@@ -8,4 +8,5 @@
+ #include "Ctrl_credits.h"
+ #include "Ctrl_game.h"
++#include <classic/FileProgress.h>
+ #include "Reconnect.h"
+ #pragma package(smart_init)
+@@ -262,4 +263,5 @@
+         int frame_length = 2;
+         frame_length += this->DecodeLength(this->receive_buffer.SubString(1, 2));
++        verity::classic::ShowFileProgress(receive_buffer.view(), frame_length);
+         if (this->receive_buffer.Length() < frame_length)
+             break;
+@@ -824,4 +826,5 @@
+ void Client::HandleDisconnect()
+ {
++    verity::classic::ClearFileProgress();
+     if (VerityReconnectInstead())
+         return;
+@@ -840,4 +843,6 @@
              if (MainForm->animation->GetScreenMode() == ScreenMode_Menu)
              {
 +                if (classic::LowResource() && MainForm->animation->menu->is_loading_world)
