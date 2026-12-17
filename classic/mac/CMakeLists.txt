@@ -137,7 +137,7 @@ set(BACKEND_SOURCES
     src/link/mac_serial.c)
 if(VERITY_SMALL_MEMORY)
     # Bitmaps as 1-bit planes (the Graphics.cpp patch), from the SE data pack where there is one.
-    list(APPEND BACKEND_SOURCES src/gfx/MonoBitmap.cpp src/Segments.cpp)
+    list(APPEND BACKEND_SOURCES src/gfx/MonoBitmap.cpp src/Segments.cpp src/Menu.cpp)
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL RetroPPC)
     # libstdc++'s locale facet ids, as strong data (src/LibraryIds.c).
@@ -258,7 +258,8 @@ endif()
 # small-memory build lets the map's graphics go when the heap runs low (src/GameMemory.cpp): both game units. The
 # map's ground is kept between passes on those screens (src/GroundCache.cpp).
 target_sources(VerityClassic PRIVATE src/ScreenLayout.cpp src/ScreenPhase.cpp src/GameMemory.cpp src/GroundCache.cpp)
-set_source_files_properties(src/ScreenPhase.cpp src/GameMemory.cpp PROPERTIES COMPILE_OPTIONS
+set_source_files_properties(src/ScreenPhase.cpp src/GameMemory.cpp src/Menu.cpp
+    PROPERTIES COMPILE_OPTIONS
     "-include;${VERITY_ROOT}/compat/core/vcl/legacy_prelude.h;-DVERITY_LEGACY_STDIO")
 
 # open, stat, fstat and unlink from src/MacFiles.cpp in place of Retro68's (open asks for write access to every file;

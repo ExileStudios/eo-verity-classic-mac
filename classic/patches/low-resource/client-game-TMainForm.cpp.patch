@@ -137,3 +137,30 @@
 +                            if (saver ? classic::OnCell(npcs->npcs, minimap_npc_index, nn, mm) :
 +                                (int)MainForm->npcs->GetCount() > minimap_npc_index)
                              {
+@@ -2956,8 +2998,25 @@
+             }
+         }
+     }
+-    if (animation->GetScreenMode() == ScreenMode_Menu)
++    const bool menu_screen = animation->GetScreenMode() == ScreenMode_Menu;
++#if defined(VERITY_MONO_SURFACES)
++    const auto menu_paint = classic::PrepareMenu();
++    const bool redraw_menu = menu_paint.full;
++#else
++    const auto& menu = *animation->menu;
++    const bool plain_title = saver && menu_screen && animation->GetSubState() == MenuScreen_Main &&
++        !menu.is_message_open && !menu.is_form_open && !menu.is_text_window_open &&
++        !menu.is_loading_world && !show_frame_rate;
++    const int title_buttons = menu.create_account_button_hover | (menu.play_button_hover << 1) |
++        (menu.credits_button_hover << 2) | (menu.exit_button_hover << 3);
++    static int drawn_title_buttons = -1;
++    const bool redraw_menu = !plain_title || drawn_title_buttons != title_buttons || flip_needed || redraw_needed;
++    drawn_title_buttons = plain_title ? title_buttons : -1;
++    if (plain_title && redraw_menu)
++        redraw_needed = false;
++#endif
++    if (menu_screen && redraw_menu)
+     {
+         flip_needed = true;
+         OffscreenSurface->BltFast(0, 0, gfx->menu->background, &gfx->menu->background_rect, DDBLTFAST_WAIT);
+         if (animation->GetSubState() == MenuScreen_Main || animation->GetSubState() == MenuScreen_Credits ||

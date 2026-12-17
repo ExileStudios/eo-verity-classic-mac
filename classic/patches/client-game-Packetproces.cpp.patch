@@ -1,16 +1,17 @@
 --- a/client/game/Packetproces.cpp
 +++ b/client/game/Packetproces.cpp
-@@ -3,6 +3,9 @@
+@@ -3,6 +3,10 @@
  
  #include "Packetproces.h"
  #include "Tmainform.h"
 +#include "Gfxprotection.h"             // classic: the menu backdrop let go in the game
 +#include "Gfx_menu.h"
 +#include <TDx_Draw_Library_Install.H>
++#include <classic/LowResource.h>
  #include "Ctrl_chat.h"
  #include "Ctrl_menu.h"
  #include "Ctrl_priest.h"
-@@ -225,6 +228,9 @@
+@@ -225,6 +229,9 @@
                  MainForm->registry->BuildCharacterKeys();
                  MainForm->animation->StopReplyTimeout();
                  MainForm->animation->menu->is_loading_world = false;
@@ -20,3 +21,10 @@
                  MainForm->edits->Clear();
                  MainForm->players->Clear();
                  MainForm->effects->Clear();
+@@ -4857,4 +4864,6 @@
+ void PacketProcessor::ParseCharacterList(String packet)
+ {
++    if (classic::LowResource())
++        MainForm->redraw_needed = true;
+     MainForm->players->SetDrawGroup(PlayerId_SlotFirst, CharacterSlotState_Taken);
+     MainForm->players->SetDrawGroup(PlayerId_SlotSecond, CharacterSlotState_Taken);

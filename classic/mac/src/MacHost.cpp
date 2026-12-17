@@ -24,6 +24,9 @@
 
 #include <classic/MapCull.h>
 #include <classic/MapLoads.h>
+#if defined(VERITY_MONO_SURFACES)
+#include <classic/Menu.h>
+#endif
 #include <classic/RenderBudget.h>
 #include <classic/ScreenLayout.h>
 #if defined(VERITY_TRACE)
@@ -168,6 +171,7 @@ constexpr std::uint8_t kBayer[4][4] = {
 //   <ms> walk beside <x> <y> [max]  the same to the free tile beside map tile (x, y) the player reaches first
 //   <ms> attack npc <id> [max]  walk beside the nearest of them, face it, tap Ctrl; again as they move, until
 //                          one dies (ScriptAttack); the keys and clicks one a pass, as the other steps'
+//   <ms> move <x> <y>      move to game coordinates without clicking
 //   <ms> key <name>        Return, Tab, Escape, Space, Back, Left, Right, Up, Down, F1..F12
 //   <ms> type <text>       the text, a key at a time (letters, digits, space, . , - and shifted letters)
 //   <ms> hold <name> <ms>  a key held down for a time (walking; Ctrl attacks)
@@ -434,7 +438,7 @@ void LoadScript()
             g_script.push_back(step);
             continue;
         }
-        if (action == "click") {
+        if (action == "click" || action == "move") {
             int x = 0;
             int y = 0;
             if (std::sscanf(rest.c_str(), "%d %d", &x, &y) != 2)
@@ -444,6 +448,8 @@ void LoadScript()
             mouse.y = y;
             mouse.type = host::EventType::kMouseMove;
             g_script.push_back({at, mouse});
+            if (action == "move")
+                continue;
             mouse.type = host::EventType::kMouseDown;
             mouse.shift = host::kShiftLeft;
             g_script.push_back({at + 50, mouse});
@@ -852,6 +858,20 @@ struct MacHost::Impl {
         int bottom = 0;
         int left = view_width;
         int right = 0;
+#if defined(VERITY_MONO_SURFACES)
+        // Project the changed rows onto the screen before clipping, so overlapping pieces are repainted together.
+        const auto changed = ::classic::ChangedMenuRows();
+        ::classic::MenuRows repaint;
+        if (!moved && !copy_all && !changed.Empty()) {
+            for (int i = 0; i < piece_count; ++i) {
+                const auto& piece = pieces[i];
+                const int first = std::max(0, changed.top - piece.src_y);
+                const int end = std::min<int>(piece.height, changed.bottom - piece.src_y);
+                if (first < end)
+                    repaint.Include(piece.dst_y + first, piece.dst_y + end);
+            }
+        }
+#endif
         for (int i = 0; i < piece_count; ++i) {
             const ScreenPiece& piece = pieces[i];
             const int bytes = std::min({(piece.width + 7) / 8, (view_width - piece.dst_x) / 8,
@@ -892,6 +912,12 @@ struct MacHost::Impl {
             }
             int first_row = y0;
             int end_row = y1;
+#if defined(VERITY_MONO_SURFACES)
+            if (!repaint.Empty()) {
+                first_row = std::max(y0, y0 + repaint.top - piece.dst_y);
+                end_row = std::min(y1, y0 + repaint.bottom - piece.dst_y);
+            }
+#endif
             for (int y = first_row; y < end_row; ++y) {
                 const int screen_y = piece.dst_y + y - y0;
                 unsigned char* out =

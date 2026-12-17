@@ -1,5 +1,6 @@
 #include <classic/CompactInput.h>
 #include <classic/GameClock.h>
+#include <classic/Menu.h>
 #include <classic/RenderBudget.h>
 
 #include "../mac/src/Settings.h"
@@ -71,6 +72,20 @@ int main()
     input.Clear();
     input.CopyTo(snapshot);
     assert(snapshot[0x30] == 0 && snapshot[0x2A] == 0 && input.typing == 0);
+
+    MenuCache menu;
+    assert(menu.Next(4, 0, 1, 3, false).full);
+    const auto idle = menu.Next(4, 0, 1, 0, false);
+    assert(!idle.full && !idle.buttons && !idle.edits);
+    assert(menu.Next(4, 0, 1, 1, false).edits == 1);
+    assert(menu.Next(4, 0, 2, 0, false).edits == 3); // Tab erases one caret and shows the other.
+    assert(menu.Next(4, 0, 0, 0, false).edits == 2);
+    assert(menu.Next(5, 8, 0, 0, false).full);
+    const auto hover = menu.Next(5, 32, 0, 0, false);
+    assert(!hover.full && hover.buttons == (8 | 32) && !hover.edits);
+    assert(menu.Next(5, 32, 0, 0, true).full); // A standing sheet finished loading.
+    assert(menu.Next(0, 0, 0, 0, false).full);
+    assert(menu.Next(5, 32, 0, 0, false).full); // Restore the slots after a modal dialog.
 
     verity::classic::Settings settings;
     settings.line = "direct:Game.example.org:8078";

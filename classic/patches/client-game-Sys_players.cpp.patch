@@ -1,6 +1,35 @@
 --- a/client/game/Sys_players.cpp
 +++ b/client/game/Sys_players.cpp
-@@ -1034,7 +1034,10 @@
+@@ -9,2 +9,3 @@
+ #include "Ctrl_social.h"
++#include <classic/LowResource.h>
+ #pragma package(smart_init)
+@@ -596,5 +597,13 @@
+     int loaded_count = 0;
++    const bool previews = classic::LowResource() && MainForm->animation->GetScreenMode() == ScreenMode_Menu;
+     for (vector<Player>::iterator i = players.begin(); i != players.end() && loaded_count <= 3; i++)
+     {
++        if (previews)
++        {
++            if (loaded_count)
++                break;
++            if (i->draw_group == CharacterSlotState_Taken || (i->stand_sheet_loaded && !i->reload_requested))
++                continue;
++        }
+         if (i->reload_requested && Application->Active)
+         {
+@@ -762,4 +771,10 @@
+                 }
+             }
++            if (previews)
++            {
++                if (i->stand_sheet_loaded)
++                    MainForm->redraw_needed = true;
++                continue;
++            }
+             if ((i->sitting_on_chair || i->sitting_on_floor || i->chair_sit_start || i->floor_sit_start) &&
+                 !i->sit_sheets_loaded)
+@@ -1034,7 +1049,10 @@
                      }
                  }
              }
