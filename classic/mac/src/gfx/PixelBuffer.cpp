@@ -4,8 +4,20 @@
 
 #include "MonoDither.h"
 
+#if defined(VERITY_MONO_SURFACES)
+#include <classic/MonoText.h>
+#endif
+
 #include <algorithm>
 #include <cstring>
+
+#if defined(VERITY_MONO_SURFACES)
+classic::MonoTextInk::MonoTextInk(std::uint32_t raw) : keyed(raw == 0)
+{
+    for (int y = 0; y < 4; ++y)
+        pattern[y] = MonoInkByte(raw, y);
+}
+#endif
 
 namespace verity::gfx {
 

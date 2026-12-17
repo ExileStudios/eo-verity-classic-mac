@@ -26,24 +26,68 @@ inline std::uint8_t BitsAt(const std::uint8_t* row, int bit)
 
 // classic: Copy between two mono buffers, a byte of each plane at a time. Keyed, the source's opaque plane is the
 // mask (the key is black, 0x0000: PixelBuffer.h); unkeyed, both planes are copied as they are.
-void CopyMono(PixelBuffer& dest, int x, int y, const PixelBuffer& source, const Rect& source_rect, bool keyed)
+void CopyMono(PixelBuffer& dest, int x, int y, const PixelBuffer& source, const Rect& source_rect, bool keyed,
+              int coverage = 4)
 {
     const int width = source_rect.Width();
     if (width <= 0)
         return;
+    if (coverage == 4 && &dest != &source && ((x | source_rect.left | width) & 7) == 0 &&
+        (source.opaque_only() || (!keyed && !dest.opaque_only()))) {
+        const std::size_t size = static_cast<std::size_t>(width >> 3);
+        const bool presenting = width == 640 && source_rect.Height() == 480 && dest.opaque_only();
+        for (int row = 0; row < source_rect.Height(); ++row) {
+            const int sy = source_rect.top + row;
+            const int dy = y + row;
+            auto* output = dest.InkRow(dy) + (x >> 3);
+            const auto* input = source.InkRow(sy) + (source_rect.left >> 3);
+            if (presenting && std::memcmp(output, input, size) == 0)
+                continue;
+            std::memcpy(output, input, size);
+            if (!dest.opaque_only())
+                std::memcpy(dest.OpaqueRow(dy) + (x >> 3), source.OpaqueRow(sy) + (source_rect.left >> 3), size);
+        }
+        return;
+    }
     const int first = x >> 3;
     const int last = (x + width - 1) >> 3;
     const auto left_mask = static_cast<std::uint8_t>(0xFFU >> (x & 7));
     const auto right_mask = static_cast<std::uint8_t>(0xFFU << (7 - ((x + width - 1) & 7)));
     // The source bit under dest byte `first`'s top bit (may be before the rect: masked off).
     const int shift = source_rect.left - (x & 7);
+    constexpr std::uint8_t stipple[5][2] = {{0, 0}, {0xAA, 0}, {0xAA, 0x55}, {0xFF, 0x55}, {0xFF, 0xFF}};
     for (int row = 0; row < source_rect.Height(); ++row) {
         const std::uint8_t* source_ink = source.InkRow(source_rect.top + row);
         const std::uint8_t* source_opaque = source.OpaqueRow(source_rect.top + row);
         std::uint8_t* ink = dest.InkRow(y + row);
         std::uint8_t* opaque = dest.OpaqueRow(y + row);
+        const auto pattern = stipple[coverage][(y + row) & 1];
+        if (keyed && dest.opaque_only() && ((x | source_rect.left | width) & 15) == 0) {
+            const auto mask_word = static_cast<std::uint16_t>(pattern * 0x0101U);
+            const int start = source_rect.left >> 3;
+            const std::uint32_t mask_pair = (static_cast<std::uint32_t>(mask_word) << 16) | mask_word;
+            int i = 0;
+            for (; i + 4 <= (width >> 3); i += 4) {
+                std::uint32_t bits, mask, dst;
+                std::memcpy(&bits, source_ink + start + i, 4);
+                std::memcpy(&mask, source_opaque + start + i, 4);
+                std::memcpy(&dst, ink + first + i, 4);
+                dst ^= (dst ^ bits) & mask & mask_pair;
+                std::memcpy(ink + first + i, &dst, 4);
+            }
+            if (i < (width >> 3)) {
+                std::uint16_t bits, mask, dst;
+                std::memcpy(&bits, source_ink + start + i, 2);
+                std::memcpy(&mask, source_opaque + start + i, 2);
+                std::memcpy(&dst, ink + first + i, 2);
+                mask &= mask_word;
+                dst ^= (dst ^ bits) & mask;
+                std::memcpy(ink + first + i, &dst, 2);
+            }
+            continue;
+        }
         for (int i = first; i <= last; ++i) {
-            std::uint8_t mask = 0xFF;
+            std::uint8_t mask = pattern;
             if (i == first)
                 mask &= left_mask;
             if (i == last)
@@ -294,9 +338,17 @@ void Stretch(PixelBuffer& dest, const Rect& dest_rect, const PixelBuffer& source
     // a map frame (the trace's profile: __mulsi3, __divdi3, __muldi3).
     const bool black_key = options.key && options.key->low == 0 && options.key->high == 0;
     if (dest.mono() && source.mono() && (!options.key || black_key) && visible.Width() <= 1024) {
-        static short columns[1024];
         const int source_width = source_rect.Width();
         const int source_height = source_rect.Height();
+        if (&dest != &source && !options.mirror_left_right && !options.mirror_up_down &&
+            source_width == dest_width && source_height == dest_height) {
+            const int sx = source_rect.left + visible.left - dest_rect.left;
+            const int sy = source_rect.top + visible.top - dest_rect.top;
+            CopyMono(dest, visible.left, visible.top, source,
+                     {sx, sy, sx + visible.Width(), sy + visible.Height()}, black_key);
+            return;
+        }
+        static short columns[1024];
         for (int dx = visible.left; dx < visible.right; ++dx) {
             int column = dx - dest_rect.left;
             if (options.mirror_left_right)
