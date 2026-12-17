@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <optional>
 
 namespace verity::asset {
 
@@ -297,9 +298,36 @@ bool ReadPackIndex(const std::string& pack, Library& library)
     return true;
 }
 
-// The pack's index entry for `id`, read from the pack (`file`).
-bool ReadPackEntry(const Library& library, File& file, std::uint16_t id, Library::Bitmap& bitmap)
+struct PackReader {
+    const Library* library = nullptr;
+    std::optional<File> file;
+    static constexpr std::size_t kEntries = 32;
+    std::uint8_t entries[kEntries * kPackEntrySize];
+    std::size_t first = 0;
+    std::size_t count = 0;
+};
+
+// Index() owns stable map nodes. Limit open files and cached index pages even on a very large map.
+PackReader& Reader(const Library& library)
 {
+    static PackReader readers[3];
+    static unsigned next = 0;
+    for (auto& reader : readers)
+        if (reader.library == &library)
+            return reader;
+    auto& reader = readers[next];
+    next = (next + 1) % 3;
+    reader.file.emplace(library.pack);
+    reader.library = reader.file->open() ? &library : nullptr;
+    reader.count = 0;
+    return reader;
+}
+
+bool ReadPackEntry(PackReader& reader, std::uint16_t id, Library::Bitmap& bitmap)
+{
+    if (!reader.library)
+        return false;
+    const Library& library = *reader.library;
     std::size_t place = 0;
     if (library.pack_ids.empty()) {
         if (id < library.pack_first_id || id - library.pack_first_id >= library.pack_count)
@@ -311,8 +339,17 @@ bool ReadPackEntry(const Library& library, File& file, std::uint16_t id, Library
             return false;
         place = static_cast<std::size_t>(found - library.pack_ids.begin());
     }
-    std::uint8_t entry[kPackEntrySize];
-    if (!file.ReadAt(kPackHeaderSize + place * kPackEntrySize, sizeof entry, entry) || ReadBig16(entry) != id)
+    if (place < reader.first || place - reader.first >= reader.count) {
+        reader.first = place / PackReader::kEntries * PackReader::kEntries;
+        reader.count = 0;
+        const auto count = std::min(PackReader::kEntries, library.pack_count - reader.first);
+        if (!reader.file->ReadAt(kPackHeaderSize + reader.first * kPackEntrySize, count * kPackEntrySize,
+                                 reader.entries))
+            return false;
+        reader.count = count;
+    }
+    const auto* entry = reader.entries + (place - reader.first) * kPackEntrySize;
+    if (ReadBig16(entry) != id)
         return false;
     bitmap = {id, ReadBig32(entry + 6), ReadBig32(entry + 10), ReadBig16(entry + 2), ReadBig16(entry + 4)};
     return true;
@@ -349,8 +386,12 @@ bool UnpackRow(const std::uint8_t*& in, const std::uint8_t* end, std::uint8_t* o
 // rows.
 bool ReadPackBitmap(File& file, const Library::Bitmap& bitmap, bool lz4, std::vector<std::uint8_t>& bytes)
 {
-    std::vector<std::uint8_t> packed(bitmap.size);
-    if (!file.ReadAt(bitmap.offset, packed.size(), packed.data()))
+    static std::uint8_t scratch[2048];
+    std::vector<std::uint8_t> large;
+    if (bitmap.size > sizeof scratch)
+        large.resize(bitmap.size);
+    auto* packed = large.empty() ? scratch : large.data();
+    if (!file.ReadAt(bitmap.offset, bitmap.size, packed))
         return false;
     const std::size_t row_bytes = (static_cast<std::size_t>(bitmap.width) + 15) / 16 * 2;
     const std::size_t plane = row_bytes * bitmap.height;
@@ -362,9 +403,9 @@ bool ReadPackBitmap(File& file, const Library::Bitmap& bitmap, bool lz4, std::ve
         bytes[5 + 2 * i] = static_cast<std::uint8_t>(header[i] & 0xFF);
     }
     if (lz4)
-        return verity::classic::Lz4Decode(packed.data(), packed.size(), bytes.data() + 12, 2 * plane) == 2 * plane;
-    const std::uint8_t* in = packed.data();
-    const std::uint8_t* end = in + packed.size();
+        return verity::classic::Lz4Decode(packed, bitmap.size, bytes.data() + 12, 2 * plane) == 2 * plane;
+    const std::uint8_t* in = packed;
+    const std::uint8_t* end = in + bitmap.size;
     for (std::size_t row = 0; row < 2U * bitmap.height; ++row)
         if (!UnpackRow(in, end, bytes.data() + 12 + row * row_bytes, row_bytes))
             return false;
@@ -446,8 +487,8 @@ bool ReadBitmap(const std::string& path, std::uint16_t id, std::vector<std::uint
 #if defined(VERITY_MONO_SURFACES)
     if (!library.pack.empty()) {
         Library::Bitmap bitmap;
-        File file(library.pack);
-        if (!ReadPackEntry(library, file, id, bitmap) || !ReadPackBitmap(file, bitmap, library.pack_lz4, bytes)) {
+        auto& reader = Reader(library);
+        if (!ReadPackEntry(reader, id, bitmap) || !ReadPackBitmap(*reader.file, bitmap, library.pack_lz4, bytes)) {
             bytes.clear();
             return false;
         }
