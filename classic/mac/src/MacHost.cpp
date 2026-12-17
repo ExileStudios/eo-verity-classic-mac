@@ -107,17 +107,20 @@ KeyCodes KeyFromMac(int code)
     return code >= 0 && code < 128 ? kKeys[code] : kNoKey;
 }
 
-// The modifier keys, which the Toolbox reports only in each event's modifiers: the keys the game sees for them.
+constexpr unsigned kControlMask = ControlKey | static_cast<unsigned>(rightControlKey) | cmdKey;
+constexpr unsigned kShiftMask = shiftKey | static_cast<unsigned>(rightShiftKey);
+constexpr unsigned kOptionMask = optionKey | static_cast<unsigned>(rightOptionKey);
+
 struct Modifier {
-    short mask;
+    std::uint16_t mask;
     std::uint8_t virtual_key;
     std::uint8_t scan_code;
 };
 // Command is the Mac's Control for a player (Command-click, Command-key): both are the game's Ctrl.
 constexpr Modifier kModifiers[] = {
-    {shiftKey, 0x10, 0x2A},
-    {static_cast<short>(ControlKey | cmdKey), 0x11, 0x1D},
-    {optionKey, 0x12, 0x38},
+    {kShiftMask, 0x10, 0x2A},
+    {kControlMask, 0x11, 0x1D},
+    {kOptionMask, 0x12, 0x38},
 };
 
 constexpr std::uint32_t kTicksPerSecond = 60;
@@ -130,11 +133,11 @@ std::uint64_t TicksToMs(std::uint64_t ticks)
 unsigned ShiftBits(short modifiers)
 {
     unsigned shift = 0;
-    if (modifiers & shiftKey)
+    if (modifiers & kShiftMask)
         shift |= host::kShiftShift;
-    if (modifiers & (ControlKey | cmdKey))
+    if (modifiers & kControlMask)
         shift |= host::kShiftCtrl;
-    if (modifiers & optionKey)
+    if (modifiers & kOptionMask)
         shift |= host::kShiftAlt;
     return shift;
 }
@@ -767,6 +770,7 @@ struct MacHost::Impl {
     std::uint16_t luminance_low[256]{};
     gfx::PixelFormat luminance_format{};
     short modifiers = 0;
+    bool suspended = false;
     Point mouse{-1, -1};
     bool mouse_down = false;
     std::uint32_t start_ticks = 0;
@@ -1483,10 +1487,11 @@ std::vector<host::Event> MacHost::PollEvents()
     GrafPtr saved;
     GetPort(&saved);
     SetPort(impl_->window);
-    EventRecord event;
+    EventRecord event{};
     while (GetNextEvent(everyEvent, &event)) {
         const std::uint64_t time_ms = TicksToMs(static_cast<std::uint32_t>(event.when - impl_->start_ticks));
-        modifiers_changed(event.modifiers, time_ms);
+        if (!impl_->suspended)
+            modifiers_changed(event.modifiers, time_ms);
         switch (event.what) {
         case keyDown:
         case autoKey:
@@ -1523,7 +1528,7 @@ std::vector<host::Event> MacHost::PollEvents()
             host::Event click;
             click.type = event.what == mouseDown ? host::EventType::kMouseDown : host::EventType::kMouseUp;
             // One button: Control-click or Command-click is the right button, as on every Mac since.
-            click.button = (event.modifiers & (ControlKey | cmdKey)) ? 1 : 0;
+            click.button = (event.modifiers & kControlMask) ? 1 : 0;
             impl_->ScreenToFrame(where.h, where.v, &click.x, &click.y);
             click.shift = ShiftBits(event.modifiers) | (click.button ? host::kShiftRight : host::kShiftLeft);
             click.time_ms = time_ms;
@@ -1550,6 +1555,9 @@ std::vector<host::Event> MacHost::PollEvents()
             // MultiFinder's suspend and resume (the message's low bit: resuming).
             const unsigned kind = static_cast<unsigned>(event.message >> 24) & 0xFFU;
             if (kind == 1 /* suspendResumeMessage */) {
+                impl_->suspended = !(event.message & 1);
+                if (impl_->suspended)
+                    impl_->modifiers = 0;
                 host::Event focus;
                 focus.type = (event.message & 1) ? host::EventType::kFocusGained : host::EventType::kFocusLost;
                 focus.time_ms = time_ms;
@@ -1560,6 +1568,20 @@ std::vector<host::Event> MacHost::PollEvents()
         default:
             break;
         }
+    }
+    // A modifier pressed alone posts no keyDown or keyUp. Sample even when the queue was empty.
+    if (!impl_->suspended) {
+        short modifiers = event.modifiers;
+#if defined(__powerpc__) || defined(__ppc__)
+        std::uint8_t keys[16]{};
+        GetKeys(keys);
+        const auto held = [&](unsigned code) { return (keys[code >> 3] & (1U << (code & 7))) != 0; };
+        if (held(0x3B) || held(0x3E)) // left and right Control on an extended keyboard
+            modifiers |= ControlKey;
+        if (held(0x37) || held(0x36))
+            modifiers |= cmdKey;
+#endif
+        modifiers_changed(modifiers, NowMs());
     }
 #if defined(VERITY_TRACE)
     // Test runs: the script's steps that are due (LoadScript).
