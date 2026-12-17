@@ -1,0 +1,36 @@
+--- a/platform/src/legacy/Forms.cpp
++++ b/platform/src/legacy/Forms.cpp
+@@ -8,4 +8,5 @@
+ 
+ #include "KeyPacing.h"
++#include <classic/CompactInput.h>
+ #include "Runtime.h"
+ #include "TypingHold.h"
+@@ -426,13 +427,4 @@
+                pacing.MustWait(event, scheduler.multimedia_ticks());
+     };
+-    const auto typing_keys_down = [] {
+-        int down = 0;
+-        for (int scan_code = 1; scan_code < 256; ++scan_code) {
+-            if (!verity::legacy::KeyPacing::IsModifier(scan_code) &&
+-                verity::legacy::Keyboard::Instance().Down(scan_code))
+-                ++down;
+-        }
+-        return down;
+-    };
+     std::uint64_t passes = 0;
+     while (!terminated_) {
+@@ -464,6 +456,11 @@
+             verity::legacy::Keyboard::Instance().Apply(event);
+             typing_hold.Applied(event);
+-            if (change)
+-                pacing.Applied(event, scheduler.multimedia_ticks(), typing_keys_down());
++            if (event.type == EventType::kFocusLost)
++                classic::Input().Clear();
++            if (change) {
++                classic::Input().Change(event.scan_code, event.type == EventType::kKeyDown,
++                                        verity::legacy::KeyPacing::IsModifier(event.scan_code));
++                pacing.Applied(event, scheduler.multimedia_ticks(), classic::Input().typing);
++            }
+             if (main_form_) {
+                 TrackCursor(*main_form_, event);

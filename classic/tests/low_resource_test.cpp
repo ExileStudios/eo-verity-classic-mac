@@ -1,3 +1,4 @@
+#include <classic/CompactInput.h>
 #include <classic/GameClock.h>
 #include <classic/RenderBudget.h>
 
@@ -54,6 +55,22 @@ int main()
     assert(NeedsLowResource(200000000, 64 * mb, 20 * mb - 1, false));
     assert(NeedsLowResource(0, 0, 0, true));
     assert(!NeedsLowResource(0, 0, 0, false));
+
+    CompactInput input;
+    std::uint8_t snapshot[256]{};
+    input.Change(0x2A, true, true);
+    input.Change(0x1E, true, false);
+    input.Change(0x1E, true, false);
+    input.CopyTo(snapshot);
+    assert(snapshot[0x1E] == 0x80 && snapshot[0x2A] == 0x80 && input.typing == 1);
+    input.Change(0x1E, false, false);
+    input.Change(0x1E, false, false);
+    input.CopyTo(snapshot);
+    assert(snapshot[0x1E] == 0 && snapshot[0x2A] == 0x80 && input.typing == 0);
+    input.Change(0x30, true, false);
+    input.Clear();
+    input.CopyTo(snapshot);
+    assert(snapshot[0x30] == 0 && snapshot[0x2A] == 0 && input.typing == 0);
 
     verity::classic::Settings settings;
     settings.line = "direct:Game.example.org:8078";
