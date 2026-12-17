@@ -1,6 +1,7 @@
 // verity::gfx's blits for the classic Mac, in place of platform/src/gfx/Blit.cpp: Verity's code as it is, plus the
 // mono surfaces (shim/verity/gfx/PixelBuffer.h). Mono to mono copies whole bytes of both planes; anything else with
 // a mono side goes pixel by pixel through Get and Set, which is Verity's own general path. Marked "classic:" below.
+#include <classic/SurfaceBlend.h>
 #include <verity/gfx/Blit.h>
 
 #include <algorithm>
@@ -131,6 +132,38 @@ template <typename Pixel> void StoreAt(std::uint8_t* bytes, Pixel value)
     std::memcpy(bytes, &value, sizeof value);
 }
 
+#if !defined(VERITY_MONO_SURFACES)
+// Put the first pixel in the low lane even on PowerPC. At odd X only the individual words are aligned.
+std::uint32_t LoadPair(const std::uint8_t* bytes)
+{
+    return Load<std::uint16_t>(bytes) | (std::uint32_t{Load<std::uint16_t>(bytes + 2)} << 16);
+}
+
+// [code] Gfx_alpha.cpp, ExtBlts::AlphaBlt: paired channels add 64 before scaling and subtract
+// floor(alpha / 4) afterwards. The single trailing pixel has no such rounding bias.
+std::uint32_t Alpha565(std::uint32_t src, std::uint32_t dst, unsigned alpha, unsigned bias)
+{
+    const auto channel = [=](unsigned shift, unsigned mask) {
+        const auto s = (src >> shift) & mask;
+        const auto d = (dst >> shift) & mask;
+        return (((s * alpha + d * (256 - alpha) + bias) >> 8) & mask) << shift;
+    };
+    const auto blended = channel(11, 0x001F001F) | channel(5, 0x003F003F) | channel(0, 0x001F001F);
+    const unsigned key = ((src >> 16) ? 0 : 0xFFFF0000U) | ((src & 0xFFFF) ? 0 : 0xFFFFU);
+    return (blended & ~key) | (dst & key);
+}
+
+std::uint32_t Half565(std::uint32_t src, std::uint32_t dst)
+{
+    // [code] ExtBlts::HalfBlendBlt substitutes keyed pixels before dropping each channel's low bit.
+    if (!(src >> 16))
+        src |= dst & 0xFFFF0000U;
+    if (!(src & 0xFFFF))
+        src |= dst & 0xFFFFU;
+    return ((src & 0xF7DEF7DEU) >> 1) + ((dst & 0xF7DEF7DEU) >> 1);
+}
+#endif
+
 // Copy's colour-keyed rows, for 16- and 32-bit pixels.
 template <typename Pixel>
 void CopyKeyed(PixelBuffer& dest, int x, int y, const PixelBuffer& source, const Rect& source_rect, ColorKey key)
@@ -235,6 +268,48 @@ std::string TakeSlowCopies()
     return line;
 }
 #endif
+
+void Blend565(PixelBuffer& dest, int x, int y, const PixelBuffer& source, Rect from, std::optional<int> alpha)
+{
+    if (from.Empty() || !Contains(source, from) || x <= -from.Width() || y <= -from.Height() || x >= dest.width() ||
+        y >= dest.height() || dest.format() != kFormatRgb565 || source.format() != kFormatRgb565)
+        return;
+    from.left -= std::min(0, x);
+    from.top -= std::min(0, y);
+    x = std::max(0, x);
+    y = std::max(0, y);
+    from.right = std::min(from.right, from.left + dest.width() - x);
+    from.bottom = std::min(from.bottom, from.top + dest.height() - y);
+    const unsigned amount = std::clamp(alpha.value_or(128), 0, 256);
+#if defined(VERITY_MONO_SURFACES)
+    const int coverage = (amount + 32) / 64;
+    if (coverage)
+        CopyMono(dest, x, y, source, from, true, coverage);
+#else
+    const unsigned bias = (amount & 3U) * 0x00400040U;
+    for (int row = 0; row < from.Height(); ++row) {
+        const auto* in = source.Row(from.top + row) + 2 * from.left;
+        auto* out = dest.Row(y + row) + 2 * x;
+        int remaining = from.Width();
+        for (; remaining >= 2; remaining -= 2, in += 4, out += 4) {
+            const auto src = LoadPair(in);
+            if (src) {
+                const auto dst = LoadPair(out);
+                const auto blended = alpha ? Alpha565(src, dst, amount, bias) : Half565(src, dst);
+                StoreAt<std::uint16_t>(out, blended);
+                StoreAt<std::uint16_t>(out + 2, blended >> 16);
+            }
+        }
+        if (remaining) {
+            const auto src = Load<std::uint16_t>(in);
+            if (src) {
+                const auto dst = Load<std::uint16_t>(out);
+                StoreAt<std::uint16_t>(out, alpha ? Alpha565(src, dst, amount, 0) : Half565(src, dst));
+            }
+        }
+    }
+#endif
+}
 
 Rect Bounds(const PixelBuffer& buffer)
 {

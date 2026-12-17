@@ -1,0 +1,14 @@
+--- a/platform/src/legacy/TDxDraw.cpp
++++ b/platform/src/legacy/TDxDraw.cpp
+@@ -6,3 +6,4 @@
+ #include <compat/Paths.h>
++#include <classic/LowResource.h>
+ #include <verity/gfx/Blit.h>
+ #include <verity/gfx/Convert.h>
+@@ -111,5 +112,5 @@
+     ErrorValue = DD_OK;
+     fullscreen_ = false;
+-    display_format_ = verity::gfx::kFormatXrgb32;
++    display_format_ = classic::LowResource() ? verity::gfx::kFormatRgb565 : verity::gfx::kFormatXrgb32;
+     if (OnCreate)
+         OnCreate(this);
