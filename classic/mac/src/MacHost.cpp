@@ -1064,14 +1064,14 @@ struct MacHost::Impl {
         return changed;
     }
 
-    // Redraws the whole view from the last frame, after an update event or a message box.
-    void RedrawAll(short bottom, short right)
+    void Redraw(short top = 0)
     {
-        if (colour) {
-            CopyColourToWindow(0, 0, bottom, right);
-        } else {
-            CopyToWindow(0, 0, bottom, right);
-        }
+        const auto bottom = static_cast<short>(view_height);
+        const auto right = static_cast<short>(view_width);
+        if (colour)
+            CopyColourToWindow(top, 0, bottom, right);
+        else
+            CopyToWindow(top, 0, bottom, right);
     }
 
     void CopyToWindow(short top, short left, short bottom, short right)
@@ -1135,15 +1135,30 @@ void TraceToFile(const std::string& line)
 
 namespace {
 // The line's notice (ShowLineNotice): its text, and the tick it goes away.
+constexpr short kNoticeInset = 4;
+constexpr short kNoticeHeight = 16;
 std::string g_notice;
-unsigned long g_notice_until = 0;
-} // namespace
+unsigned long g_notice_at = 0;
+unsigned long g_notice_duration = 0;
+bool g_notice_changed = false;
 
-void ShowLineNotice(const std::string& text)
+void SetNotice(const std::string& text, unsigned seconds)
 {
     g_notice = text;
-    g_notice_until = TickCount() + 8UL * 60UL;
-    Trace("notice: " + text);
+    g_notice_at = TickCount();
+    g_notice_duration = seconds * 60UL;
+    g_notice_changed = true;
+#if defined(VERITY_TRACE)
+    if (!text.empty())
+        Trace("notice: " + text);
+#endif
+}
+
+} // namespace
+
+void ShowLineNotice(const std::string& text, unsigned seconds)
+{
+    SetNotice(text, seconds);
 }
 
 void ScriptNoteData()
@@ -1553,8 +1568,8 @@ std::vector<host::Event> MacHost::PollEvents()
         case updateEvt:
             if (reinterpret_cast<WindowPtr>(event.message) == impl_->window) {
                 BeginUpdate(impl_->window);
-                impl_->RedrawAll(static_cast<short>(impl_->view_height),
-                                    static_cast<short>(impl_->view_width));
+                impl_->Redraw();
+                DrawLineNotice();
                 EndUpdate(impl_->window);
             } else {
                 // Any other window of ours (the test runs' trace): its update is taken, or it comes back forever.
@@ -1863,7 +1878,42 @@ std::vector<host::Event> MacHost::PollEvents()
         events.push_back(move);
     }
     SetPort(saved);
+    if (!g_notice.empty() && g_notice_duration != 0 && TickCount() - g_notice_at >= g_notice_duration)
+        ShowLineNotice({});
+    if (g_notice_changed) {
+        g_notice_changed = false;
+        impl_->Redraw(static_cast<short>(impl_->view_height - kNoticeInset - kNoticeHeight));
+        DrawLineNotice();
+    }
     return events;
+}
+
+void MacHost::DrawLineNotice()
+{
+    Impl& v = *impl_;
+    if (g_notice.empty() || v.window == nullptr)
+        return;
+    GrafPtr saved;
+    GetPort(&saved);
+    SetPort(v.window);
+    PenNormal();
+    ForeColor(blackColor);
+    BackColor(whiteColor);
+    TextMode(srcOr);
+    TextFace(0);
+    TextFont(4); // Monaco
+    TextSize(9);
+    const short length = static_cast<short>(g_notice.size());
+    const short width = static_cast<short>(TextWidth(const_cast<char*>(g_notice.data()), 0, length) + 10);
+    const short bottom = static_cast<short>(v.view_height - kNoticeInset);
+    Rect box;
+    SetRect(&box, kNoticeInset, static_cast<short>(bottom - kNoticeHeight), static_cast<short>(kNoticeInset + width),
+            bottom);
+    EraseRect(&box);
+    FrameRect(&box);
+    MoveTo(9, static_cast<short>(bottom - 5));
+    DrawText(const_cast<char*>(g_notice.data()), 0, length);
+    SetPort(saved);
 }
 
 void MacHost::Present(const gfx::PixelBuffer& frame, const gfx::Rect& area)
@@ -1872,40 +1922,7 @@ void MacHost::Present(const gfx::PixelBuffer& frame, const gfx::Rect& area)
         mac_tcp_prefetch();
     const std::uint32_t started = TickCount();
     ++frames_presented_;
-    // The line's notice goes over the picture after each copy (every return below); when its time is up, the
-    // picture is copied back over it once.
-    const auto draw_notice = [this] {
-        Impl& v = *impl_;
-        if (g_notice.empty() || v.window == nullptr)
-            return;
-        GrafPtr saved;
-        GetPort(&saved);
-        SetPort(v.window);
-        if (TickCount() < g_notice_until) {
-            // Every drawing state set here: in the game's colour window the box and its frame came out but its text
-            // did not (Mac OS 9.2.2, QEMU), with the port's text state left as the window had it.
-            PenNormal();
-            ForeColor(blackColor);
-            BackColor(whiteColor);
-            TextMode(srcOr);
-            TextFace(0);
-            TextFont(4); // Monaco
-            TextSize(9);
-            const short length = static_cast<short>(g_notice.size());
-            const short width = static_cast<short>(TextWidth(const_cast<char*>(g_notice.data()), 0, length) + 10);
-            const short bottom = static_cast<short>(v.view_height - 4);
-            Rect box;
-            SetRect(&box, 4, static_cast<short>(bottom - 16), static_cast<short>(4 + width), bottom);
-            EraseRect(&box);
-            FrameRect(&box);
-            MoveTo(9, static_cast<short>(bottom - 5));
-            DrawText(const_cast<char*>(g_notice.data()), 0, length);
-        } else {
-            g_notice.clear();
-            v.RedrawAll(static_cast<short>(v.view_height), static_cast<short>(v.view_width));
-        }
-        SetPort(saved);
-    };
+    const auto draw_notice = [this] { DrawLineNotice(); };
     struct AfterPresent {
         const decltype(draw_notice)& draw;
         ~AfterPresent() { draw(); }
@@ -2142,7 +2159,7 @@ int MacHost::AskMessage(const std::string& title, const std::string& text, const
         }
     }
     impl_->copy_all = true;
-    impl_->RedrawAll(static_cast<short>(impl_->view_height), static_cast<short>(impl_->view_width));
+    impl_->Redraw();
     SetPort(saved);
     return answer;
 }

@@ -122,6 +122,7 @@ set(BACKEND_SOURCES
     src/MacFiles.cpp
     src/MacSystem.cpp
     src/LinkTransport.cpp
+    src/MacDns.c
     src/MacTcp.c
     src/Settings.cpp
     src/PosixStubs.c
@@ -209,6 +210,8 @@ if(VERITY_NO_RTTI)
     target_compile_options(VerityClassic PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>)
 endif()
 target_include_directories(VerityClassic BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shim")
+set_property(SOURCE "${GAME_ROOT}/client/game/Configuration.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES
+    "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_include_directories(VerityClassic PRIVATE
     "${GAME_ROOT}/client/game"
     "${GAME_ROOT}/client/adapt"

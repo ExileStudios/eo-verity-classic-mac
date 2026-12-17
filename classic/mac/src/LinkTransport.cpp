@@ -3,9 +3,9 @@
 // connection to the server; the bytes in DATA frames are the stream's own, so the game's packet code (client/game)
 // runs unchanged above it, as over Winsock.
 //
-// With the Line setting "tcp:a.b.c.d:port" the same link runs over a TCP connection through MacTCP (MacTcp.h) to the
+// With the Line setting "tcp:host:port" the same link runs over a TCP connection through MacTCP (MacTcp.h) to the
 // bridge's --listen instead of the modem port: for Macs and emulators whose serial port cannot reach the bridge.
-// With "direct:a.b.c.d:port" (or "direct": the game's own server address) there is no bridge and no link: the game's
+// With "direct:host:port" (or "direct": the game's own server address) there is no bridge and no link: the game's
 // bytes go straight over the TCP connection to the server, as on Windows (a Mac on a network, Mac OS 9's Open
 // Transport through its MacTCP interface).
 //
@@ -21,6 +21,7 @@
 #include <verity/net/Transport.h>
 #include <classic/LowResource.h>
 
+#include "MacDns.h"
 #include "MacHost.h"
 #include "MacTcp.h"
 #include "Settings.h"
@@ -128,7 +129,7 @@ public:
     bool Connected() const override { return state_ == State::kOpen; }
 
 private:
-    enum class State { kIdle, kModem, kDialing, kLinking, kOpening, kOpen };
+    enum class State { kIdle, kModem, kTcpQueued, kResolving, kDialing, kLinking, kOpening, kOpen };
 
     struct Pending {
         bool in_use = false;
@@ -140,6 +141,8 @@ private:
     };
 
     void ClosePort(bool flush_writes = false);
+    void FailDns(short error);
+    void FailTcp(short error);
     void StartModem();
     void StartLink();
     void Fail(int error_code);
@@ -158,8 +161,13 @@ private:
     unsigned long modem_since_ = 0; // TickCount when the last command went out
     std::string modem_reply_;       // what the modem has said since
     MacSerialPort port_{};
+    MacDns dns_{};
+    std::string tcp_name_;
     MacTcpConnection tcp_{};
-    bool use_tcp_ = false;
+    unsigned long tcp_address_ = 0;
+    unsigned short tcp_port_ = 0;
+    bool waiting_for_server_ = false;
+    unsigned long tcp_connected_at_ = 0;
     bool line_open_ = false;        // the modem port or the TCP connection is open
     EoTransport io_{};
     EoLinkDecoder decoder_{};
@@ -185,54 +193,53 @@ bool LinkTransport::Connect(const std::string& host, int game_port)
     events_.clear();
     const Settings& settings = LineSettings();
     const long baud = settings.baud;
-    int opened;
     direct_ = settings.line == "direct" || settings.line.rfind("direct:", 0) == 0;
     const bool tcp_modem = settings.line.rfind("tcpmodem:", 0) == 0;
-    use_tcp_ = direct_ || tcp_modem || settings.line.rfind("tcp:", 0) == 0;
+    const bool tcp_bridge = settings.line.rfind("tcp:", 0) == 0;
     modem_ = !direct_ && !settings.dial.empty();
-    reliable_ = use_tcp_ && !direct_ && !tcp_modem && !modem_;
+    reliable_ = tcp_bridge && !modem_;
     line_rate_ = 0;
-    if (use_tcp_) {
-        // "tcp:a.b.c.d:port" (the bridge), "tcpmodem:a.b.c.d:port" (a modem's serial line carried over TCP: a modem
-        // server, or an emulator whose serial port carries nothing), "direct:a.b.c.d:port", or "direct": the game's
-        // own host and port (from its setup.ini; the host as a.b.c.d: MacTCP's address, no name lookup).
-        const std::string target = settings.line == "direct" ? host + ":" + std::to_string(game_port)
-                                   : direct_                 ? settings.line.substr(7)
-                                   : tcp_modem               ? settings.line.substr(9)
-                                                             : settings.line.substr(4);
-        const std::size_t colon = target.rfind(':');
-        const unsigned long address =
-            colon == std::string::npos ? 0 : mac_tcp_parse_address(target.substr(0, colon).c_str());
-        const long port = colon == std::string::npos ? 0 : std::strtol(target.c_str() + colon + 1, nullptr, 10);
-        LinkTrace("connect over tcp to " + target);
-        opened = address == 0 || port <= 0 || port > 65535
-                     ? -1
-                     : mac_tcp_open(&tcp_, address, static_cast<unsigned short>(port));
-        LinkTrace("tcp open: " + std::to_string(opened));
-    } else {
-        LinkTrace("connect at " + std::to_string(baud));
-        const bool hardware = settings.handshake == "hardware" ||
-                              (settings.handshake.empty() && !settings.dial.empty() && baud > 9600);
-        const SerialDrivers drivers = ChooseSerialPort(settings.port);
-        LinkTrace(std::string("handshake: ") + (hardware ? "hardware" : "none") + ", drivers " + drivers.input + " " +
-                  drivers.output);
-        opened = mac_serial_open(&port_, drivers.input.c_str(), drivers.output.c_str(), baud, hardware ? 1 : 0);
-        LinkTrace("modem port open: " + std::to_string(opened));
+    if (direct_ || tcp_modem || tcp_bridge) {
+        // A bare "direct" takes the game's own host and port from setup.ini.
+        const bool use_setup = settings.line == "direct";
+        const std::string name = use_setup ? host : settings.EndpointHost();
+        const std::string port_string =
+            use_setup ? std::to_string(game_port) : settings.line.substr(settings.line.rfind(':') + 1);
+        const unsigned long address = mac_tcp_parse_address(name.c_str());
+#if defined(VERITY_TRACE)
+        LinkTrace("connect over tcp to " + name + ":" + port_string);
+#endif
+        char* end = nullptr;
+        const char* port_text = port_string.c_str();
+        const long port = std::strtol(port_text, &end, 10);
+        state_ = State::kTcpQueued;
+        if ((!address && !mac_dns_is_name(name.c_str())) || end == port_text || *end != '\0' || port <= 0 ||
+            port > 65535) {
+            ShowLineNotice("Set the server name or IPv4 and port in Verity Settings.");
+            tcp_port_ = 0;
+            return false;
+        }
+        tcp_address_ = address;
+        tcp_port_ = static_cast<unsigned short>(port);
+        if (!address)
+            tcp_name_ = name;
+        ShowLineNotice(address ? "Connecting via MacTCP..." : "Resolving server...", 0);
+        return true;
     }
+
+    LinkTrace("connect at " + std::to_string(baud));
+    const bool hardware = settings.handshake == "hardware" ||
+                          (settings.handshake.empty() && !settings.dial.empty() && baud > 9600);
+    const SerialDrivers drivers = ChooseSerialPort(settings.port);
+    LinkTrace(std::string("handshake: ") + (hardware ? "hardware" : "none") + ", drivers " + drivers.input + " " +
+              drivers.output);
+    const int opened = mac_serial_open(&port_, drivers.input.c_str(), drivers.output.c_str(), baud, hardware ? 1 : 0);
+    LinkTrace("modem port open: " + std::to_string(opened));
     if (opened != 0) {
-        if (use_tcp_)
-            mac_tcp_close(&tcp_, false);
-        net::TransportEvent error(net::TransportEvent::Type::kError);
-        error.error_code = net::kWsaConnectionRefused;
-        error.during_connect = true;
-        events_.push_back(error);
+        Fail(net::kWsaConnectionRefused);
         return false;
     }
     line_open_ = true;
-    if (use_tcp_) {
-        state_ = State::kDialing; // Poll goes on once the connection is up
-        return true;
-    }
     mac_serial_transport(&port_, &io_);
     if (modem_) {
         StartModem();
@@ -377,6 +384,8 @@ void LinkTransport::Close()
             eo_link_encode(EO_LINK_CLOSED, next_seq_, last_received_, reason, sizeof reason - 1, encoded);
         Write(encoded, length);
     }
+    if (state_ == State::kTcpQueued || state_ == State::kResolving || state_ == State::kDialing || waiting_for_server_)
+        ShowLineNotice({});
     ClosePort(true);
     events_.clear();
 }
@@ -389,11 +398,35 @@ void LinkTransport::ClosePort(bool flush_writes)
     }
     if (port_.is_open)
         mac_serial_close(&port_);
+    mac_dns_cancel(&dns_);
+    tcp_name_.clear();
     mac_tcp_close(&tcp_, flush_writes);
+    waiting_for_server_ = false;
     line_open_ = false;
     state_ = State::kIdle;
     pending_.in_use = false;
     outgoing_.clear();
+}
+
+void LinkTransport::FailDns(short error)
+{
+    if (error == kDnsTimeout)
+        ShowLineNotice("DNS timed out. Check PPP and the name server.");
+    else if (error == kDnsUnavailable)
+        ShowLineNotice("MacTCP DNR unavailable. Use an IPv4 address.");
+    else if (error == kDnsNoServer)
+        ShowLineNotice("No DNS server. Check MacTCP or TCP/IP settings.");
+    else if (error == kDnsNotFound || error == kDnsBadName)
+        ShowLineNotice("DNS could not find the server. Check its name.");
+    else
+        ShowLineNotice("DNS lookup failed (" + std::to_string(error) + ").");
+    Fail(net::kWsaHostNotFound);
+}
+
+void LinkTransport::FailTcp(short error)
+{
+    ShowLineNotice("MacTCP connection failed (" + std::to_string(error) + ").");
+    Fail(net::kWsaConnectionRefused);
 }
 
 void LinkTransport::Fail(int error_code)
@@ -409,8 +442,11 @@ void LinkTransport::Fail(int error_code)
 
 void LinkTransport::Write(const unsigned char* data, std::size_t length)
 {
-    if (line_open_ && io_.write(io_.context, data, length) < 0)
+    if (line_open_ && io_.write(io_.context, data, length) < 0) {
+        if (waiting_for_server_)
+            ShowLineNotice("MacTCP could not send the connection request.");
         Fail(net::kWsaConnectionReset);
+    }
 }
 
 void LinkTransport::SendFrame(int type, const unsigned char* payload, std::size_t length)
@@ -532,21 +568,57 @@ std::vector<net::TransportEvent> LinkTransport::Poll()
         events.swap(events_);
         return events;
     }
+    if (state_ == State::kTcpQueued) {
+        // Let the host display the notice before opening a driver or drawing the game's error dialog.
+        state_ = tcp_name_.empty() ? State::kDialing : State::kResolving;
+        return {};
+    }
+    if (state_ == State::kResolving) {
+        const short result = dns_.state ? mac_dns_poll(&dns_, &tcp_address_) : mac_dns_start(&dns_, tcp_name_.c_str());
+        if (result < 0) {
+            FailDns(result);
+        } else if (result == 1) {
+            state_ = State::kDialing;
+            ShowLineNotice("Connecting via MacTCP...", 0);
+        }
+        std::vector<net::TransportEvent> events;
+        events.swap(events_);
+        return events;
+    }
     if (state_ == State::kDialing) {
+        if (!line_open_) {
+            if (tcp_port_ == 0) {
+                Fail(net::kWsaHostNotFound);
+            } else {
+                const short opened = mac_tcp_open(&tcp_, tcp_address_, tcp_port_);
+                if (opened != 0)
+                    FailTcp(opened);
+                else
+                    line_open_ = true;
+            }
+            std::vector<net::TransportEvent> events;
+            events.swap(events_);
+            return events;
+        }
         const short dialed = mac_tcp_poll_open(&tcp_);
         if (dialed == 1) {
             LinkTrace("tcp connected");
             mac_tcp_transport(&tcp_, &io_);
             if (direct_) {
                 state_ = State::kOpen;
+                waiting_for_server_ = true;
+                tcp_connected_at_ = TickCount();
+                ShowLineNotice("Waiting for the game server...", 0);
                 events_.emplace_back(net::TransportEvent::Type::kConnected);
             } else if (modem_) {
+                ShowLineNotice({});
                 StartModem();
             } else {
+                ShowLineNotice({});
                 StartLink();
             }
         } else if (dialed < 0) {
-            Fail(net::kWsaConnectionRefused);
+            FailTcp(dialed);
         }
         std::vector<net::TransportEvent> events;
         events.swap(events_);
@@ -560,14 +632,23 @@ std::vector<net::TransportEvent> LinkTransport::Poll()
         for (int chunks = 0;
              chunks < chunks_per_poll && line_open_ && (count = io_.read(io_.context, bytes, sizeof bytes)) > 0;
              ++chunks) {
+            if (waiting_for_server_) {
+                waiting_for_server_ = false;
+                ShowLineNotice({});
+            }
             net::TransportEvent data(net::TransportEvent::Type::kData);
             data.bytes.assign(reinterpret_cast<const char*>(bytes), static_cast<std::size_t>(count));
             events_.push_back(std::move(data));
             ScriptNoteData();
         }
         if (line_open_ && count < 0) {
+            if (waiting_for_server_)
+                ShowLineNotice("The game server closed the connection.");
             ClosePort();
             events_.emplace_back(net::TransportEvent::Type::kClosed);
+        } else if (waiting_for_server_ && TickCount() - tcp_connected_at_ >= kMacTcpOpenSeconds * 60UL) {
+            ShowLineNotice("The game server did not answer.");
+            Fail(net::kWsaConnectionReset);
         }
         std::vector<net::TransportEvent> events;
         events.swap(events_);

@@ -39,9 +39,8 @@ int LoadQueuedGraphics(int rounds);
 // The same for the ground's tiles only (small), while memory is too short for the rest.
 int LoadQueuedGround(int rounds);
 
-// A short line about the connection (the modem's CONNECT rate), drawn in a box at the window's bottom-left corner
-// over the game's picture for eight seconds.
-void ShowLineNotice(const std::string& text);
+// A connection notice at the window's bottom left. Zero seconds keeps it until replaced or cleared.
+void ShowLineNotice(const std::string& text, unsigned seconds = 8);
 
 // Test runs: the link handed the game bytes from the server (a script's "wait data" and "wait quiet").
 void ScriptNoteData();
@@ -76,6 +75,7 @@ public:
     void SetViewportOrigin(int x, int y);
 
 private:
+    void DrawLineNotice();
     struct Impl;
     Impl* impl_ = nullptr;
     Options options_;

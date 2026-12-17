@@ -1,5 +1,7 @@
 #include <classic/LowResource.h>
 
+#include "../mac/src/Settings.h"
+
 #include <cassert>
 #include <vector>
 
@@ -15,4 +17,14 @@ int main()
     assert(NeedsLowResource(200000000, 64 * mb, 20 * mb - 1, false));
     assert(NeedsLowResource(0, 0, 0, true));
     assert(!NeedsLowResource(0, 0, 0, false));
+
+    verity::classic::Settings settings;
+    settings.line = "direct:Game.example.org:8078";
+    assert(settings.EndpointHost() == "Game.example.org");
+    settings.line = "tcp:192.0.2.1:47400";
+    assert(settings.EndpointHost() == "192.0.2.1");
+    settings.line = "direct";
+    assert(settings.EndpointHost().empty());
+    settings.line = "direct:missing-port";
+    assert(settings.EndpointHost().empty());
 }
