@@ -158,6 +158,12 @@ public:
             !RvaToOffset(resource_rva, kResourceDirectoryHeaderSize, resource_offset_))
             return false;
         resource_size_ = std::min<std::size_t>(resource_size, file_.size() - resource_offset_);
+#if defined(__powerpc__) || defined(__ppc__)
+        // EGF resource directories cluster at the front. Avoid three File Manager seeks per bitmap.
+        prefix_.resize(std::min<std::size_t>(resource_size_, 256 * 1024));
+        if (!file_.ReadAt(resource_offset_, prefix_.size(), prefix_.data()))
+            return false;
+#endif
         if (!ReadDirectory(0, 0, 0, 0))
             return false;
         std::stable_sort(library_.bitmaps.begin(), library_.bitmaps.end(),
@@ -181,24 +187,41 @@ private:
         return false;
     }
 
+    bool DirectoryBytes(std::size_t offset, std::size_t count, std::uint8_t* out)
+    {
+#if defined(__powerpc__) || defined(__ppc__)
+        if (offset <= prefix_.size() && count <= prefix_.size() - offset) {
+            if (count)
+                std::memcpy(out, prefix_.data() + offset, count);
+            return true;
+        }
+#endif
+        return file_.ReadAt(resource_offset_ + offset, count, out);
+    }
+
     bool ReadDirectory(std::uint32_t directory_offset, int level, std::uint16_t type, std::uint16_t id)
     {
         if (level >= kMaxLevel || directory_offset + kResourceDirectoryHeaderSize > resource_size_)
             return false;
         std::uint8_t header[kResourceDirectoryHeaderSize];
-        if (!file_.ReadAt(resource_offset_ + directory_offset, sizeof header, header))
+        if (!DirectoryBytes(directory_offset, sizeof header, header))
             return false;
         const std::size_t named = Read16(header + 12);
         const std::size_t ids = Read16(header + 14);
         if (directory_offset + kResourceDirectoryHeaderSize + (named + ids) * kResourceDirectoryEntrySize >
             resource_size_)
             return false;
-        std::vector<std::uint8_t> entries((named + ids) * kResourceDirectoryEntrySize);
-        if (!file_.ReadAt(resource_offset_ + directory_offset + kResourceDirectoryHeaderSize, entries.size(),
-                          entries.data()))
+        const auto entry_count = named + ids;
+        const auto entry_bytes = entry_count * kResourceDirectoryEntrySize;
+        std::uint8_t single[kResourceDirectoryEntrySize];
+        std::vector<std::uint8_t> table;
+        if (entry_count > 1)
+            table.resize(entry_bytes);
+        auto* entries = entry_count > 1 ? table.data() : single;
+        if (!DirectoryBytes(directory_offset + kResourceDirectoryHeaderSize, entry_bytes, entries))
             return false;
         for (std::size_t i = named; i < named + ids; ++i) {
-            const std::uint8_t* entry = entries.data() + i * kResourceDirectoryEntrySize;
+            const std::uint8_t* entry = entries + i * kResourceDirectoryEntrySize;
             const auto key = static_cast<std::uint16_t>(Read32(entry) & 0xFFFFU);
             const std::uint32_t target = Read32(entry + 4);
             const bool is_directory = (target & kHighBit) != 0;
@@ -215,7 +238,7 @@ private:
                 if (is_directory || offset + kDataEntrySize > resource_size_)
                     return false;
                 std::uint8_t data[kDataEntrySize];
-                if (!file_.ReadAt(resource_offset_ + offset, sizeof data, data))
+                if (!DirectoryBytes(offset, sizeof data, data))
                     return false;
                 const std::uint32_t size = Read32(data + 4);
                 std::size_t file_offset = 0;
@@ -230,6 +253,9 @@ private:
     File& file_;
     Library& library_;
     std::vector<Section> sections_;
+#if defined(__powerpc__) || defined(__ppc__)
+    std::vector<std::uint8_t> prefix_;
+#endif
     std::size_t resource_offset_ = 0;
     std::size_t resource_size_ = 0;
 };
@@ -495,11 +521,31 @@ bool ReadBitmap(const std::string& path, std::uint16_t id, std::vector<std::uint
         return true;
     }
 #endif
-    const auto found = std::lower_bound(library.bitmaps.begin(), library.bitmaps.end(), id,
-                                        [](const Library::Bitmap& bitmap, std::uint16_t key) { return bitmap.id < key; });
+    const auto found =
+        std::lower_bound(library.bitmaps.begin(), library.bitmaps.end(), id,
+                         [](const Library::Bitmap& bitmap, std::uint16_t key) { return bitmap.id < key; });
     if (found == library.bitmaps.end() || found->id != id)
         return false;
+#if defined(__powerpc__) || defined(__ppc__)
+    // Index() keeps its map nodes stable. Hold only the most recent libraries open, not all 25 EGF files.
+    struct Reader {
+        const Library* library = nullptr;
+        std::optional<File> file;
+    };
+    static Reader readers[6];
+    static unsigned next = 0;
+    auto* reader = std::find_if(std::begin(readers), std::end(readers),
+                                [&](const Reader& cached) { return cached.library == &library; });
+    if (reader == std::end(readers)) {
+        reader = &readers[next];
+        next = (next + 1) % std::size(readers);
+        reader->file.emplace(path);
+        reader->library = reader->file->open() ? &library : nullptr;
+    }
+    File& file = *reader->file;
+#else
     File file(path);
+#endif
     bytes.resize(found->size);
     if (!file.ReadAt(found->offset, found->size, bytes.data())) {
         bytes.clear();
