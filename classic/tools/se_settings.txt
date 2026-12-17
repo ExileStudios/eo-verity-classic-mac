@@ -1,0 +1,7 @@
+# Enter your game server's DNS name or IPv4 address and TCP port.
+# Example: line = direct:game.example.org:8078
+line = direct:SERVER_HOST:GAME_PORT
+
+# Audio: change off to on, save and restart VerityClassic.
+sound = off
+music = off

@@ -6,16 +6,18 @@ that takes 800K images): DiskCopy 4.2 images "Verity 1 of N" ... "Verity N of N"
              the first part of the app
   then       the rest of the app as VerityClassic.part2, .part3, ... (one MacBinary file cut in pieces), then the
              data folder spread over folders "Verity Data 1", "Verity Data 2", ... in disk order. A data file larger
-             than the room left is cut into name.vpart1, .vpart2, ... on the disks that follow.
+             than the room left is cut into name.vpart1, .vpart2, ... on the disks that follow. Each data entry starts
+             with a VDF1 header carrying the final file's size and CRC-32.
 
-The player copies everything from every disk into one folder on the hard disk (no two disks share a name, so the
-Finder never merges folders) and opens Verity Installer there: it joins the app and the large files and moves the
-data into "data" (Installer.c).
+The player opens Verity Installer from disk 1, selects a hard-drive folder, and inserts each numbered disk when
+prompted. Full installs include staged audio and preload maps and PUBs >= 8 KiB unless VERITY_SE_PRELOAD=off.
+Use --app-only instead of --data to update a previous installation without shipping any assets.
+The README and settings inputs are UTF-8; disk 1 stores them as MacRoman TEXT/ttxt files with CR line breaks.
 
 Runs where hfsutils (hformat, hcopy, hattrib) are: Linux, or the Retro68 / mac68k-matrix containers.
 
     python3 se_diskset.py --app VerityClassic.bin --installer VerityInstaller.bin --data DATA_FOLDER \
-        --readme README.txt [--settings "Verity Settings.txt"] --out OUT_FOLDER
+        --readme README.txt [--settings "Verity Settings.txt"] [--raw] --out OUT_FOLDER
 
 Nothing here is Apple's: the disks hold no System. The game data is the user's own; the disks it writes are too.
 """
@@ -24,15 +26,25 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import struct
 import subprocess
 import tempfile
+import zlib
+from collections.abc import Iterator
 from pathlib import Path
 
 DISK_BYTES = 819200  # an 800K disk: 1600 blocks of 512 bytes
 ALLOCATION = 512     # hformat's allocation block on an 800K volume
 FILE_COST = 512      # a catalog entry and its share of the B-tree, a cautious figure per file or folder
 FREE_AT_START = 803840 - 16 * 1024  # hformat leaves 803,840 bytes free on an 800K volume; less a margin
+MAX_DISKS = 99
+FORMAT_MARKER = ":Verity Install v3"
+UPDATE_MARKER = ":Verity Update v3"
+PRELOAD_BYTES = 8 * 1024
+SE_SETTINGS = Path(__file__).with_name("se_settings.txt")
+AUDIO_FOLDERS = (("sfx", ".wav"), ("mfx", ".mid"), ("jbox", ".mid"))
+SERVER_FILES = {"maps": r"[0-9]{5}\.emf", "pub": r"(dat[0-9]{3}\.(eif|ecf)|dtn[0-9]{3}\.enf|dsl[0-9]{3}\.esf)"}
 
 
 def cost(size: int) -> int:
@@ -46,17 +58,25 @@ class Disk:
         self.files: list[tuple[str, bytes | Path, str]] = []  # (HFS path, contents or a MacBinary file, mode)
         self.folders: set[str] = set()
 
+    def new_folders(self, path: str) -> set[str]:
+        parts = path.split(":")
+        return {":".join(parts[:i]) for i in range(2, len(parts))} - self.folders
+
+    def capacity(self, relative: str) -> int:
+        folders = self.new_folders(f":Verity Data {self.number}:{relative}")
+        return self.room - (len(folders) + 1) * FILE_COST - ASSET_HEADER.size
+
     def add(self, path: str, contents: bytes | Path, mode: str, size: int) -> None:
-        for depth in range(1, path.count(":")):
-            folder = ":".join(path.split(":")[:depth + 1])
-            if folder not in self.folders:
-                self.folders.add(folder)
-                self.room -= FILE_COST
+        folders = self.new_folders(path)
+        self.room -= len(folders) * FILE_COST + cost(size)
+        if self.room < 0:
+            raise ValueError(f"disk {self.number} has no room for {path}")
+        self.folders.update(folders)
         self.files.append((path, contents, mode))
-        self.room -= cost(size)
 
 
 CHUNK = 32 * 1024  # Installer.c's kChunk
+ASSET_HEADER = struct.Struct(">4sIIBB2x")  # magic, unpacked size, CRC-32, flags (LZ4C=1, more=2), piece (0=whole)
 
 
 def lz4c(data: bytes) -> bytes:
@@ -78,18 +98,56 @@ def lz4c(data: bytes) -> bytes:
     return bytes(out)
 
 
-def plan(app: bytes, installer: Path, readme: Path, data: Path, settings: Path | None = None) -> list[Disk]:
-    disks = [Disk(1)]
-    first = disks[0]
-    first.add(":Verity Installer", installer, "m", installer.stat().st_size)
-    first.add(":READ ME", readme, "t", readme.stat().st_size)
-    if settings is not None:
-        # The player's settings file: it stays where the disks are copied, beside the app the installer makes.
-        first.add(":Verity Settings", settings, "t", settings.stat().st_size)
+def payload_files(data: Path, preload: str = "large") -> Iterator[Path]:
+    if preload not in ("large", "off"):
+        raise ValueError("VERITY_SE_PRELOAD must be large or off")
+    for path in sorted(data.rglob("*")):
+        relative = path.relative_to(data)
+        if not path.is_file() or any(part.startswith(".") for part in relative.parts):
+            continue
+        folder = relative.parts[0].lower()
+        if folder in SERVER_FILES:
+            if preload == "off" or len(relative.parts) != 2 or path.stat().st_size < PRELOAD_BYTES:
+                continue
+            if not re.fullmatch(SERVER_FILES[folder], path.name.lower()):
+                continue
+        yield path
+
+
+def classic_text(path: Path) -> bytes:
+    try:
+        return path.read_text(encoding="utf-8-sig").replace("\n", "\r").encode("mac_roman")
+    except UnicodeError as exc:
+        raise ValueError(f"{path}: expected UTF-8 text representable in MacRoman: {exc}") from exc
+
+
+def require_audio(data: Path) -> None:
+    for folder, extension in AUDIO_FOLDERS:
+        if not any(p.is_file() and not p.name.startswith(".") and p.suffix.lower() == extension
+                   for p in (data / folder).glob("*")):
+            raise ValueError(f"no {extension} files in {data / folder}; stage audio with se_audio.py first")
+
+
+def plan(app: bytes, installer: Path, readme: Path, data: Path | None, settings: Path | None = None, *,
+         preload: str = "large", app_only: bool = False) -> list[Disk]:
+    disks = []
 
     def fresh() -> Disk:
-        disks.append(Disk(len(disks) + 1))
-        return disks[-1]
+        if len(disks) == MAX_DISKS:
+            raise ValueError(f"the installer supports up to {MAX_DISKS} disks")
+        disk = Disk(len(disks) + 1)
+        disk.add(UPDATE_MARKER if app_only else FORMAT_MARKER, b"", "r", 0)
+        disks.append(disk)
+        return disk
+
+    first = fresh()
+    first.add(":Verity Installer", installer, "m", installer.stat().st_size)
+    text = classic_text(readme)
+    first.add(":READ ME", text, "t", len(text))
+    if settings is not None and not app_only:
+        # The installer copies this beside the app on the target disk.
+        text = classic_text(settings)
+        first.add(":Verity Settings", text, "t", len(text))
 
     # The app, compressed: parts fill each disk in turn.
     stream = lz4c(app)
@@ -98,35 +156,48 @@ def plan(app: bytes, installer: Path, readme: Path, data: Path, settings: Path |
     while position < len(stream):
         disk = disks[-1] if disks[-1].room >= 8 * 1024 else fresh()
         part += 1
-        size = min(len(stream) - position, disk.room - FILE_COST - ALLOCATION)
+        size = min(len(stream) - position, disk.room - FILE_COST)
         disk.add(f":VerityClassic.part{part}", stream[position:position + size], "r", size)
         position += size
-    # The data: each file compressed where that saves a tenth or more (the installer expands it), largest first, on
-    # the first disk with room (first fit); one larger than a disk is cut across fresh disks.
+    if app_only:
+        return disks
+    if data is None or not data.is_dir():
+        raise ValueError("a full install needs an existing data directory")
+    # Best fit by allocated size, including directories that are not already on the disk.
     entries = []
-    for path in sorted(p for p in data.rglob("*") if p.is_file() and not p.name.startswith(".")):
+    for path in payload_files(data, preload):
         raw = path.read_bytes()
-        packed = lz4c(raw) if len(raw) > 4096 else raw
-        entries.append((path.relative_to(data).as_posix().replace("/", ":"),
-                        packed if len(packed) <= 0.9 * len(raw) else raw))
+        packed = lz4c(raw) if len(raw) + ASSET_HEADER.size > ALLOCATION else raw
+        compressed = cost(len(packed) + ASSET_HEADER.size) < cost(len(raw) + ASSET_HEADER.size)
+        entries.append((path.relative_to(data).as_posix().replace("/", ":"), packed if compressed else raw,
+                        len(raw), zlib.crc32(raw), int(compressed)))
     entries.sort(key=lambda entry: -len(entry[1]))
-    folder_cost = 3 * FILE_COST
-    for relative, contents in entries:
-        need = cost(len(contents)) + folder_cost
-        disk = next((d for d in disks if d.room >= need), None)
-        if disk is None and need <= FREE_AT_START:
+    empty = Disk(0)
+    empty.room -= cost(0)
+    for relative, contents, length, crc, flags in entries:
+        disk = min((d for d in disks if d.capacity(relative) >= len(contents)),
+                   key=lambda d: d.capacity(relative), default=None)
+        if disk is None and len(contents) <= empty.capacity(relative):
             disk = fresh()
         if disk is not None:
-            disk.add(f":Verity Data {disk.number}:{relative}", contents, "r", len(contents))
+            payload = ASSET_HEADER.pack(b"VDF1", length, crc, flags, 0) + contents
+            disk.add(f":Verity Data {disk.number}:{relative}", payload, "r", len(payload))
             continue
         piece = 0
         position = 0
+        # HFS visits names in catalog order. Never end one split and begin another on the same disk.
+        disk = disks[-1]
+        if disk.capacity(relative) < 8 * 1024 or any(".vpart" in path for path, _, _ in disk.files):
+            disk = fresh()
         while position < len(contents):
-            disk = disks[-1] if disks[-1].room >= 32 * 1024 else fresh()
+            if position:
+                disk = fresh()
             piece += 1
-            size = min(len(contents) - position, disk.room - folder_cost - FILE_COST - ALLOCATION)
-            disk.add(f":Verity Data {disk.number}:{relative}.vpart{piece}", contents[position:position + size], "r",
-                     size)
+            size = min(len(contents) - position, disk.capacity(relative))
+            more = 2 if position + size < len(contents) else 0
+            payload = (ASSET_HEADER.pack(b"VDF1", length, crc, flags | more, piece) +
+                       contents[position:position + size])
+            disk.add(f":Verity Data {disk.number}:{relative}.vpart{piece}", payload, "r", len(payload))
             position += size
     return disks
 
@@ -144,7 +215,7 @@ def diskcopy42(raw: bytes, name: str) -> bytes:
     return header + raw
 
 
-def build(disks: list[Disk], out: Path) -> list[Path]:
+def build(disks: list[Disk], out: Path, raw_images: bool = False) -> list[Path]:
     out.mkdir(parents=True, exist_ok=True)
     images = []
     count = len(disks)
@@ -164,14 +235,29 @@ def build(disks: list[Disk], out: Path) -> list[Path]:
                     else:
                         source = str(Path(work) / "piece")
                         Path(source).write_bytes(contents)
-                    copied = subprocess.run(["hcopy", f"-{mode}", source, path], capture_output=True, text=True)
+                    copied = subprocess.run(["hcopy", "-r" if mode == "t" else f"-{mode}", source, path],
+                                            capture_output=True, text=True)
                     if copied.returncode:
                         raise SystemExit(f"{name}: {path}: {copied.stderr.strip()}")
+                    if mode == "t":
+                        attributes = ("-t", "TEXT", "-c", "ttxt")
+                    elif path in (FORMAT_MARKER, UPDATE_MARKER):
+                        attributes = ("+i",)
+                    else:
+                        continue
+                    tagged = subprocess.run(["hattrib", *attributes, path], capture_output=True, text=True)
+                    if tagged.returncode:
+                        raise SystemExit(f"{name}: {path}: {tagged.stderr.strip()}")
                 free = subprocess.run(["hvol"], check=True, capture_output=True, text=True).stdout.strip().splitlines()
             finally:
                 subprocess.run(["humount"], capture_output=True)
-            image = out / f"Verity {disk.number} of {count}.image"
-            image.write_bytes(diskcopy42(raw.read_bytes(), name))
+            blocks = raw.read_bytes()
+            if raw_images:
+                image = out / f"Verity {disk.number:02d} of {count:02d}.dsk"
+                image.write_bytes(blocks)
+            else:
+                image = out / f"Verity {disk.number} of {count}.image"
+                image.write_bytes(diskcopy42(blocks, name))
             images.append(image)
             print(f"{image.name}: {len(disk.files)} files; {free[-1] if free else ''}", flush=True)
     return images
@@ -181,14 +267,30 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--app", type=Path, required=True, help="the app, MacBinary (VerityClassic.bin)")
     parser.add_argument("--installer", type=Path, required=True, help="VerityInstaller.bin (MacBinary)")
-    parser.add_argument("--data", type=Path, required=True, help="the data folder to install")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--data", type=Path, help="the data folder to install")
+    mode.add_argument("--app-only", action="store_true", help="upgrade an existing installation without any data")
+    parser.add_argument("--preload", choices=("large", "off"), default=os.environ.get("VERITY_SE_PRELOAD", "large"),
+                        help="include maps and PUBs >= 8 KiB (default: VERITY_SE_PRELOAD or large)")
     parser.add_argument("--readme", type=Path, required=True, help="a plain-text READ ME for disk 1")
-    parser.add_argument("--settings", type=Path, help="a Verity Settings text file for disk 1 (docs/HARDWARE.md)")
+    parser.add_argument("--settings", type=Path, default=SE_SETTINGS,
+                        help="Verity Settings template for a full install")
+    parser.add_argument("--raw", action="store_true", help="write raw 800K HFS .dsk images instead of DiskCopy 4.2")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    disks = plan(args.app.read_bytes(), args.installer, args.readme, args.data, args.settings)
-    build(disks, args.out)
-    total = sum(os.path.getsize(p) for p in args.data.rglob("*") if p.is_file()) + args.app.stat().st_size
+    if args.preload not in ("large", "off"):
+        parser.error("VERITY_SE_PRELOAD must be large or off")
+    if not args.app_only:
+        try:
+            require_audio(args.data)
+        except ValueError as error:
+            parser.error(str(error))
+    disks = plan(args.app.read_bytes(), args.installer, args.readme, args.data, args.settings,
+                 preload=args.preload, app_only=args.app_only)
+    build(disks, args.out, args.raw)
+    total = args.app.stat().st_size
+    if not args.app_only:
+        total += sum(p.stat().st_size for p in payload_files(args.data, args.preload))
     print(f"{len(disks)} disks for {total} bytes of app and data")
     return 0
 

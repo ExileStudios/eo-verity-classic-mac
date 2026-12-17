@@ -309,11 +309,10 @@ if(CMAKE_SYSTEM_NAME MATCHES Retro68)
     endif()
 endif()
 
-# The 800K disk set's installer (installer/Installer.c, classic/tools/se_diskset.py): joins the app's parts and moves
-# the data folders into place on the hard disk. Plain C on the 68000, Retro68's console window for its messages.
+# The 800K disk set's installer must not load code from disk 1 after ejecting it.
 if(VERITY_SMALL_MEMORY AND CMAKE_SYSTEM_NAME MATCHES Retro68)
-    add_application(VerityInstaller installer/Installer.c CONSOLE CREATOR "EOVI")
+    add_application(VerityInstaller installer/Installer.c CREATOR "EOVI")
     target_compile_options(VerityInstaller PRIVATE -std=gnu99 -Os -Wall -Wno-multichar -ffunction-sections -fdata-sections
         -m${VERITY_CPU})
-    target_link_options(VerityInstaller PRIVATE -Wl,--gc-sections -m${VERITY_CPU})
+    target_link_options(VerityInstaller PRIVATE -Wl,--gc-sections,--mac-single -m${VERITY_CPU})
 endif()
