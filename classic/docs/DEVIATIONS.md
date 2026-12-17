@@ -1,7 +1,7 @@
 # Deviations from EO Verity
 
 EO Verity Classic Mac runs **EO Verity's own client code** on the classic Macintosh: the game units of `client/game` and
-`client/adapt`, compiled unchanged by Retro68's GCC for the 68000 and for PowerPC. What is new is a classic-Mac
+`client/adapt`, compiled from staged copies by Retro68's GCC for the 68000 and for PowerPC. What is new is a classic-Mac
 backend for Verity's platform layer. This file lists every place where the Mac build does something other than
 Verity does, and why. Anything not listed here is meant to behave exactly as Verity does; a difference found
 that isn't listed is a bug.
@@ -95,7 +95,7 @@ replaces only the parts that talk to a host operating system:
 | --- | --- | --- |
 | `SdlHost` (window, input, clock, boxes) | `MacHost`: a Toolbox window, `GetNextEvent` turned into the VK and DIK codes the game reads, `TickCount`, the frame dithered to 1 bit and copied where it changed | `mac/src/MacHost.cpp` |
 | `legacy/Entry.cpp` | `MacEntry.cpp`: the same steps (host, data folder, fonts, `WinMain`) | `mac/src/MacEntry.cpp` |
-| `TcpTransport` / `WebSocketTransport` | `LinkTransport`: the game's TCP bytes over the modem port to the bridge (the link's relay mode), through a Hayes modem that dials the bridge when a dial command is set (the link timed for the modem's `CONNECT` rate, shown to the player), or with the Line setting `tcp:a.b.c.d:port` the same link over a TCP connection to the bridge's `--listen` through the MacTCP driver; with `direct:a.b.c.d:port` the game's bytes go over TCP to the server itself, no bridge | `mac/src/LinkTransport.cpp`, `mac/src/MacTcp.c` |
+| `TcpTransport` / `WebSocketTransport` | `LinkTransport`: the game stream over a cable or modem, `tcp:host:port` to a bridge, or `direct:host:port` to the server. TCP endpoints accept DNS names and IPv4 addresses. | `mac/src/LinkTransport.cpp`, `mac/src/MacTcp.c`, `mac/src/MacDns.c` |
 | `compat/core/src/Paths.cpp` | HFS partial pathnames; HFS already ignores case | `mac/src/MacFiles.cpp` |
 | `compat/core/src/Thread.cpp` | not built: `mac/shim/compat/Thread.h` declares the same classes for one thread | `mac/shim/compat/Thread.h` |
 | command line and environment | the `'STR#'` 128 settings resource (line rate, data folder, test exit time, line, modem set-up, dial, handshake), then the player's `Verity Settings` text file beside the app (`docs/HARDWARE.md`) | `mac/rsrc/verity.r`, `mac/src/Settings.cpp` |
@@ -123,7 +123,7 @@ replaces only the parts that talk to a host operating system:
   the memory there is, whatever `SIZE` asks), and anything the game throws (out of memory), stop with the same alert
   saying what happened and what to do, in place of a beep and the Finder.
 
-The Line setting `tcpmodem:a.b.c.d:port` runs the modem's dialing and the link over a TCP connection to something
+The Line setting `tcpmodem:host:port` runs the modem's dialing and the link over a TCP connection to something
 that carries a modem's serial line (a modem server; in the tests, `tests/modem_sim.py`). It is how the Mac OS 9 build's
 modem path was tested in QEMU, whose serial port carries nothing (below).
 
@@ -134,8 +134,12 @@ Transport's API: Mac OS 7.5 to 9 serve MacTCP's interface through Open Transport
 program reaches Open Transport's own API only through Apple's static glue library, which Retro68 does not have
 and the project cannot ship. The link protocol runs over it unchanged, reliability layer and all.
 
-Keys: Command and Control are both the game's Ctrl; Control-click and Command-click are the right button. Cmd-Q
+Keys: Command and either Control are the game's Ctrl. `MacHost::PollEvents` uses the final null event's modifier state too: a modifier on its own does not post a keyboard event. Suspend clears the stored state. **[code]** `client/game/Sys_keyboard.cpp`, `KeyBoard::PollKeyboard`, checks the DirectInput Control scan codes for attacking and pasting. Control-click and Command-click are the right button. Cmd-Q
 asks the game to close, as the window's close box does in Verity.
+
+**Action timing.** Retro68's `_gettimeofday_r` counted about 10 ms per Mac tick and jumped at the next whole second. In a PowerPC replay, ticks 59, 60 and 61 read 589, 599 and 1009 ms. **[code]** `Packetcontrols.cpp:1248`, `Client::CanAct`, requires 44 hundredths between actions. `Ctrl_game.cpp:1720`, `GameController::IsActionDelayElapsed`, restarts its 460 ms wait even on a rejected attempt. An early retry could therefore keep a held key from ever attacking again.
+
+`MacEntry.cpp` installs a `Sysutils::SetLocalClock` callback for the Mac client. It uses the Mac's local date and time at launch plus elapsed host milliseconds. `low-resource/platform-src-legacy-Runtime.cpp.patch` gives each multimedia callback its scheduled time, so ticks replayed after a slow frame do not all see the same timestamp. This applies in both modes without changing the game's delays or packet format. `classic/tests/low_resource_test.cpp` checks the clock across a second boundary and its restoration after callbacks.
 
 `client/adapt/MapPrefetch.cpp` is replaced by `mac/src/MapPrefetch.cpp`, which does nothing. Verity's version
 gathers a map's bitmap ids for the browser's asset store; natively that store's prefetch calls do nothing, so the
@@ -144,23 +148,49 @@ takes seconds at each map change.
 
 ## Two builds
 
-- **The faithful build** (68020 and PowerPC targets): Verity's code exactly as above, with its 16-bit surfaces and
-  fixed map arrays. It needs about 12 MB or more, which a 68030, 68040 or PowerPC Mac has.
+- **The colour build** (68020 and PowerPC targets): 32-bit surfaces in normal windowed mode, 16-bit in full screen and Low Resource Mode, and fixed map arrays. Both have a 16 MiB minimum partition. The preferred size is 24 MiB on 68020 and 32 MiB on PowerPC.
 - **The small-memory build** (`VERITY_SMALL_MEMORY`, on for the 68000 target): the same, plus what makes it fit a
   4 MB Mac such as the SE: the patches below, the 1-bit surface backend (item 4) and a segment map that keeps
   library code the client never calls out of memory.
 
 ## Patches
 
-Where a header shim or a backend change can't do it, the small-memory build applies a patch to its own copy of
-Verity's code. Verity's files in this repository are never edited. Each patch is in `classic/patches/`, named for the
-file it changes. The build applies them with no fuzz. If one no longer applies after an upstream sync, the configure
-stops and names it.
+The build applies the compact patches in `classic/patches/` only for `VERITY_SMALL_MEMORY`, then the shared hooks in `classic/patches/low-resource/` for both builds. All patches apply to staged copies, never to `client/game` or `platform` in the checkout. A patch that no longer applies without fuzz stops configuration.
+
+The compact storage layout requires Low Resource Mode. Colour builds use `low_resource = on` or `off` when supplied. In `auto` (default), they check the processor clock (`pclk` in Hz), physical RAM and Process Manager partition at launch. The thresholds are <=100 MHz, <32 MiB and <20 MiB respectively; any one enables the mode. An unavailable clock falls back to the architecture and early PowerPC 601/603 types. Unknown RAM and partition readings are not treated as zero. The compact build does not require Gestalt or the Process Manager. Only unattended launches with a test exit time suppress the notice.
+
+The shared `client-game-Configuration.cpp.patch` also applies the explicit TCP endpoint name after `setup.ini` has loaded. **[code]** `TMainForm.cpp`, `TMainForm::OnIdle`, draws `Config::GetHost()` on the title screen; it now sees the same name used by `LinkTransport`, not the fallback address or the resolved IP. Bare `direct` retains the game's configured host.
+
+| Low-resource patch | Normal path [code] | Saver path and reason |
+| --- | --- | --- |
+| `client-game-TMainForm.cpp.patch` | `TMainForm::OnIdle` walks tile rows to the map bottom and takes entities by value before checking their positions | Limit each row by draw range and the compact viewport, include sorted occupants, and check positions before copying. Cache minimap borders separately from doors and occupants. Redraw the loading dialog only on stage changes and omit the tip text. |
+| `client-game-Packetoperations.cpp.patch`, `client-game-Gfx_menu.cpp.patch`, `client-game-Animationprotector.cpp.patch` | `PacketOperator::SelectCharacter` sends a request. `MenuGraphics::MenuGraphics` allocates four frames, and `AnimationController::UpdateIntroAndDelays` advances them during loading. | Show the dialog from character selection, hold frame zero and keep just its 220 x 127 surface. The source bitmap is still one resource. |
+| `client-game-Packetproces.cpp.patch`, `client-game-Packetcontrols.cpp.patch`, `client-game-Gfxprotection.cpp.patch`, `client-game-Gfxprotection.h.patch` | `PacketProcessor::DispatchPacket` starts the reply timer, then `GfxController::LoadGameGraphics` reads the entire interface before the next poll. | Arm the short delay at file check. `WorldLoad.cpp` requests missing files first and spreads interface and social data across idle passes. The enter request waits for the last batch. `Client::HandleDisconnect` releases partial graphics. |
+| `client-game-Ctrl_menu.cpp.patch`, `client-game-Ctrl_menu.h.patch` | `MenuController::IsRequestDelayDone` counts 24 drawing calls | Wait 24 Mac ticks instead, once per request, even if the loading picture did not change. |
+| `client-game-Configuration.cpp.patch`, `client-game-Mapprotection.cpp.patch`, `client-game-Sys_effects.cpp.patch` | `Config::GetShowShadows`, `MapController::AdvanceTileFrame`, `Effects::Animate` | Skip shadows without writing the setting, halve terrain updates and intermediate effect redraw requests. Preserve trap timers, effect duration, sound and final redraw. Reset the minimap cache on map load. |
+| `client-game-Gfx_maptiles.cpp.patch`, `client-game-Gfx_mapobjects.cpp.patch` | `RequestGraphic` and `GetGraphic` scan vectors | Reuse validated indices, never pointers that a purge could invalidate. |
+| `client-game-Gfx_alpha.cpp.patch` | `ExtBlts::AlphaBlt` and `HalfBlendBlt` lock and convert pixels | Clip RGB565 blends before drawing. Stipple on mono planes; load and store individual 16-bit words in colour so odd X positions are safe. |
+| `platform-src-legacy-Forms.cpp.patch` | `TApplication::Run` dispatches input and sockets after the host poll | On compact Macs, service the map queue after dispatch rather than inside the host poll. |
+| `platform-src-legacy-TDxDraw.cpp.patch` | `TDx_Draw::Create` selects XRGB32 for windowed drawing | Use the full-screen RGB565 format in saver mode (mono storage on the compact build) to halve colour surface traffic. |
+
+`classic/tests/low_resource_test.cpp` covers thresholds, clipped rows, actor order, cache invalidation, tick rollover and world entry with a cached or missing map. `se_mono_blit_test.cpp` exercises stipple masks and clipping; `se_mactcp_test.c` covers delayed acknowledgements and read-ahead without consuming game bytes.
+
+**PowerPC map caches.** In the failing G3 build, the linker placed the weak minimap cache over the music globals and `MainForm`, 28 bytes into the cache. Initializing the second row cleared `MainForm` on the first call to `Edges()` from `MapController::LoadMap`. The tile index cache also overlapped the initialization guard. `GroundCache.cpp` now owns the shared minimap cache; each graphics unit owns its index slots. `build.sh` runs `classic/tests/ppc_cache_test.py` on the linked PowerPC program to catch overlapping storage.
+
+The compact-only patches follow:
 
 | patch | change | why |
 | --- | --- | --- |
-| `client-game-Gfx_menu.cpp.patch`, `client-game-Gfxprotection.cpp.patch`, `client-game-Packetproces.cpp.patch` | `GfxController::CreateGameGraphics` destroys the menu's artwork surface, and entering the game (the welcome reply) its backdrop; `MenuGraphics::LoadArtwork` and `LoadBackground` create them again (640 x 480) when a menu screen is next built | Each is a 640 x 480 surface (75 KB as mono planes) that only the menu screens (and the world loading's tip box, on the backdrop) draw. On the SE, entering the game failed for want of a 56 KB block while it stayed in memory; without it the start map loads. The menu screens load their artwork every time they're built, so they look the same |
+| `platform-src-legacy-Forms.cpp.patch`, `platform-src-legacy-TDxSoundInput.cpp.patch` | Keep the 256 DirectInput bytes and non-modifier count at event delivery, clear both on focus loss, and copy the bytes in `GetDeviceState`. | Avoid 256 calls to `Keyboard::Down` per poll and a second scan per key change. Input still passes through the original pacing and text hold before the game sees it. |
+| `platform-src-legacy-Runtime.cpp.patch` | Catch up at most eight 12 ms multimedia ticks per scheduler call on static menus, retaining the next deadline. | Bound work after slow disk reads. Loading, modal dialogs, credits, intro and gameplay keep the usual 84-tick limit. |
+| `client-game-TMainForm.cpp.patch`, `client-game-Sys_players.cpp.patch`, `client-game-Packetproces.cpp.patch` | Skip map, NPC and gameplay maintenance on menus. Load at most one standing preview per eligible timer turn. Refresh character selection when the roster changes or a sheet becomes ready. | **[code]** `Gfx_sprites.cpp`, `DrawPreviewPlayers`, uses only frame zero. Keep the completed slots on the offscreen surface rather than loading action sheets or rebuilding sprites on hover. |
+| `client-game-TMainForm.cpp.patch`, `client-game-Gfx_edits.cpp.patch`, `client-game-Gfx_edits.h.patch` | `Menu.cpp` tracks changed buttons and fields on static menus. Restore the backdrop under a changed button before drawing it; draw only changed boxes, including both ends of a visible focus change. | **[code]** `TMainForm.cpp`, `OnIdle`, normally redraws the menu and every edit on every pass. A screen change, overlay, loading screen or requested redraw takes the full path. No extra frame or copy of a password is kept. |
+| `platform-src-legacy-TDxDraw.cpp.patch` | Limit the windowed menu copy to changed rows. `MacHost::PresentPieces` maps them to screen rows and redraws every overlapping piece there, unless the layout moved or needs a full refresh. | A caret or hover change no longer needs a scan of the whole frame. Flipping back buffers still receive complete copies. |
+| `platform-src-legacy-Graphics.cpp.patch` | `MonoText.h` draws full-coverage glyph pixels directly on the planes using four dither rows per string. Partial coverage uses `BlendPixel`. Fill spans and the 4 x 4 edit-box corners with rectangular runs. | Avoid converting each pixel and allocating a rounded rectangle mask per field. `se_mono_blit_test.cpp` checks clipped glyphs, keyed black and the edit mask against `RoundRectShape`. |
+| `client-game-Packetcontrols.cpp.patch` | **[code]** `Packetcontrols.cpp:211-213`, `Client::HandleRawPacket`, calls `ShowPendingScreen` before confirming INIT. The compact build sends the same confirmation first. From the main menu, `ShowPendingScreen` adds just the lower panel to the prepared title when both surfaces exist. | The server can close an unconfirmed connection while the SE reads graphics. **[code]** `Gfxprotection.cpp:749-761,795-807`, `LoadMainMenuScreen` and `LoadLoginScreen`, compose the same backdrop and artwork before the login panel. Other transitions still rebuild them. |
+| `client-game-Gfx_menu.cpp.patch`, `client-game-Gfxprotection.cpp.patch`, `client-game-Packetproces.cpp.patch` | `GfxController::CreateGameGraphics` destroys the menu's artwork surface, and entering the game (the welcome reply) its backdrop; `MenuGraphics::LoadArtwork` and `LoadBackground` create them again (640 x 480) when a menu screen is next built | Each is a 640 x 480 surface (75 KB as mono planes) that only the menu screens (and the world loading's tip box, on the backdrop) draw. On the SE, entering the game failed for want of a 56 KB block while it stayed in memory; without it the start map loads. |
 | `client-game-Mapprotection.h.patch` | `MapController`'s twelve `[250][250]` layers become `classic::MapGrid` (`mac/shim/classic/MapGrid.h`) | Storage for the loaded map's own size (the start map is 13 x 13: 4 KB instead of 1.34 MB). The game indexes `layer[x][y]` as before and reads what the array would hold: cells outside the map read 0, as the game's clearing leaves them. Cells outside the map keep what the game writes there compactly: the value most of them share (the map's fill tile in the ground layer, which the game fills everywhere; 0 in the others), a bit each while a sweep of the layer is on its way, and any others one by one. The ground layer no longer takes the full 125 KB. One difference: an index that runs off the whole array, which in Verity reads a neighbouring field, reads 0 |
+| `client-game-Mapprotection.cpp.patch` | Initializes map dimensions before clearing and resets each compact layer directly | Avoids reading uninitialized dimensions and issuing 750,000 individual grid writes just to clear the map |
 | `platform-src-legacy-Graphics.cpp.patch` | `TBitmap::LoadFromResourceID` keeps the bitmap as 1-bit planes (`classic::MonoBitmap`) | Verity keeps a bitmap in its file's format: the title alone is 600 KB at 16 bits, more than the SE has to spare. A loaded bitmap only ever reaches the mono display, so its planes are all the game can see of it |
 | `platform-src-legacy-Graphics.cpp.patch` | `TCanvas::TextOut` takes its ink through `classic::ContrastInk` (`mac/shim/classic/MonoText.h`) | On a 1-bit surface, light text over white or dark text over black would not show ("Surfaces" below) |
 | `platform-src-legacy-TDxDraw.cpp.patch` | `TDx_DrawSurface::Lock` lends the area through `PixelBuffer::LockRaw`; `Unlock` calls `UnlockRaw` | A mono surface has no 16-bit rows to lend. Lock gives the game a 16-bit copy of the locked area and Unlock writes it back, dithered (see "Surfaces"). For any other surface, LockRaw returns the buffer's own rows, as Verity's Lock does |
@@ -183,10 +213,7 @@ an eighth of the 16-bit size. Pack bitmaps are copied in as they are; a DIB is c
 drawing it would convert it (the key stays the key). `mac/src/gfx/PixelBuffer.cpp` and `mac/src/gfx/Blit.cpp`
 replace Verity's two files: they are Verity's code plus the new storage, marked `classic:`.
 
-- **Faithful build: the Mac's byte order.** The display's 16-bit pixels are stored big-endian on a big-endian Mac.
-  Verity's `Gfx_alpha.cpp` reads and writes locked surfaces as 16-bit words, two pixels at a time as an `int`
-  ([UPSTREAM.md](UPSTREAM.md)). That is right only when the words are in the processor's own order, so with this
-  change the game's alpha blends come out right on the Mac with no game code changed.
+- **Colour build: the Mac's byte order.** Display surfaces store native RGB565 or XRGB32 pixels. DIBs keep their little-endian bytes. **[code]** `Gfx_alpha.cpp`, `ExtBlts::AlphaBlt` and `HalfBlendBlt`, read 32-bit pixels as native integers and mask off the high byte. With DIB byte order on PowerPC that byte was blue. `MacHost` now reads the native red, green and blue bytes when converting the frame for QuickDraw. `colour_blit_test.cpp` covers the DIB and locked display formats.
 - **Small-memory build: mono surfaces.** Two bits a pixel: an ink plane (1 = black, as QuickDraw draws it) and an
   opaque plane (the pixel isn't the colour key; every key the game sets is black, 0x0000).
   - Size: the fixed surfaces take 0.8 MB instead of 6.4 MB.
@@ -331,23 +358,36 @@ turns each `.e1p` into an LZ4 pack (magic `E1PZ`, the same index; each bitmap on
 mask planes), and `egf1bit.py lz4 files` turns the fonts and other large files into `LZ4F` files ("LZ4F", the raw
 size as a big-endian 32-bit number, one LZ4 block). `Assets.cpp` and `mac/src/text/FontLibrary.cpp` read both
 (`mac/src/asset/Lz4.h`); a font's header is read from the first part of its block alone. The graphics come to
-5.3 MB in place of 11.0, the fonts to 0.2 MB. The installed game (app, compact data, all 289 maps) is about 10.4 MB.
+5.3 MB in place of 11.0, the fonts to 0.2 MB.
 
-The floppy set: the SE's floppy emulator takes 800K DiskCopy 4.2 images only, and the app alone is 2.4 MB.
-`classic/tools/se_diskset.py` cuts the app's MacBinary into parts and fills numbered 800K disks ("Verity 1 of N")
-first-fit with the compact data, LZ4-compressed again where that saves a tenth (`LZ4C`: "LZ4C", the raw size, then
-chunks of at most 32 KB, each its raw and packed sizes, the high bit for a stored chunk, and its bytes), a file larger
-than a disk split into `.vpartN` pieces. Disk 1 holds `Verity Installer` (`mac/installer/Installer.c`, plain C, a
-console app of its own) and a READ ME. The installer, run from the hard disk folder the disks were copied into,
-joins the app's parts into the app (both forks, its type, creator and Finder flags from the MacBinary header), merges
-each disk's "Verity Data N" folder into `data`, joins the split files and expands the `LZ4C` ones, then deletes what
-it used.
+`classic/tools/se_diskset.py` cuts the app's MacBinary into parts and fills numbered 800K disks ("Verity 1 of N") with the compact data. It writes DiskCopy 4.2 images by default or raw HFS `.dsk` images with `--raw`. Assets use `LZ4C` where compression saves at least one allocation block. The packer places larger files first, charging each directory once per disk. A `.vpartN` split may use space after the app, but two split streams cannot overlap on one volume: HFS enumerates in catalog order.
+
+Open `Verity Installer` directly from disk 1 and select a writable hard-drive folder. It deletes the existing application and stale parts, then prompts for each numbered disk and rebuilds the app. A full install checks asset size and CRC-32 against the final bytes, verifying changed assets before replacing them. It only seeds missing settings, configuration, maps and PUBs. App-only updates check the selected installation before deleting the application and never visit its data tree for copying. The two sets use distinct hidden v3 markers.
+
+## Name resolution
+
+## File download progress
+
+**[code]** `Packetcontrols.cpp:250`, `Client::ReceiveData`, waits for a complete frame before dispatch. The shared `low-resource/client-game-Packetcontrols.cpp.patch` passes a view of the buffer and the decoded frame length to `ShowFileProgress` before that wait in both modes. `Client::HandleRawPacket` and `Packetproces.cpp`, `PacketProcessor::DispatchPacket`, identify map data after five header bytes and PUB data after six, including the part number. `FileProgress.h` counts only that frame's payload. It reports the first count, changes at least 60 ticks apart and completion. `Client::HandleDisconnect` clears the counter without hiding connection errors. `low_resource_test.cpp` covers split headers, multiple frames in the buffer, tick wrap and unrelated traffic.
+
+The MacTCP `dnrp` code resource supplies the system's `OpenResolver`, `StrToAddr` and `CloseResolver` operations, including under Open Transport's MacTCP compatibility layer. The PowerPC build uses Mixed Mode Manager to call the 68k entry and to receive its Pascal callback. The code stays locked and the query is nonrelocatable. The callback only sets a completion flag. `LinkTransport` polls it before initiating any TCP open; cancellation closes the resolver before releasing its memory. `classic/tests/mac_dns_test.c` exercises cache hits, asynchronous replies, timeouts across tick wrap, retry and cancellation with both calling conventions.
+
+## Rendering and responsiveness
+
+The colour path copies unscaled rectangles by row, fills from one expanded row, and only submits the changed band of rows to QuickDraw. PowerPC caches the first 256 KiB of a graphics library's resource directory while indexing it, and reuses up to six open graphics files. `classic/tests/colour_blit_test.cpp` covers colour fills, clipped copies, odd RGB565 offsets, keyed pairs and the different rounding of a trailing pixel.
+
+The compact layout and mouse use game-local coordinates. On the windowed primary surface, the host skips the desktop caption before reading the game's pixels. The compact menu cache reuses the existing offscreen image on the title, login, account creation and character selection screens. `low_resource_test.cpp` covers input snapshots, hover, edit, focus and preview invalidation. Unchanged-size monochrome blits use byte copies instead of stretching per pixel. An unsuccessful connection from the title does not reload the backdrop (`client-game-Packetcontrols.cpp.patch`).
+
+MacTCP Create, Active Open, Status, Receive, Send and Release are asynchronous. Direct connections give the driver 30 seconds to open and the game server another 30 seconds to start replying. The 120-second acknowledgement timeout is separate from both deadlines. In Low Resource Mode, the host advances pending reads and sends before event polling and presentation without dispatching game callbacks mid-draw. Direct TCP polls drain up to eight 512-byte reads instead of four. This does not reorder EO packets or bypass server ping timeouts.
 
 ## Memory
+
+**PowerPC logout.** **[code]** `Ctrl_interface.cpp:81-97`, `InterfaceController::Logout`, creates the menu before freeing the game graphics. In normal windowed mode the 18 surfaces in `Gfx_menu.cpp`, `MenuGraphics::MenuGraphics`, need about 5.14 MiB, including two separate 1,200 KiB blocks. The PowerPC build requests an extra 8 MiB of preferred partition space for this overlap and the audio buffers. The game still releases its graphics in the original order.
 
 The small-memory build keeps the SE's heap in few, large pieces, so that it doesn't end up with enough free memory
 in total but no block large enough (seen on map 190: 81 KB free, none of it more than 12 KB).
 
+- **Windowed display**: the small-memory build uses monochrome-backed surfaces in both windowed and full-screen modes. The desktop's usual 32-bit format would need 1,200 KiB for a single 640 x 480 surface.
 - **malloc** (`mac/src/MacMalloc.c`, in place of Retro68's, which makes every block a Memory Manager block of its
   own): blocks of up to 256 bytes come from 8 KB pools, by size class, and a freed one is reused for the next of
   its class. Larger blocks are Memory Manager blocks as before.
@@ -356,6 +396,7 @@ in total but no block large enough (seen on map 190: 81 KB free, none of it more
 - **Relocatable surfaces**: a mono surface's or bitmap's planes are a relocatable block (`classic::RelocatableBytes`),
   which the Memory Manager moves to gather free memory when a block is asked for. Their address is read again at every
   row access.
+- **MacTCP buffers**: the driver keeps one nonrelocatable allocation in the system heap for the parameter blocks and I/O buffers, made only when connecting. On the 4 MB build the driver's receive window is 4 KiB. Releases are polled and no buffer is reclaimed until the driver has finished with it.
 - **One-plane panels**: the game's large panels that are only ever copied plainly to the back buffer (the HUD's
   background, the paperdoll and book windows, the message and text boxes) keep an ink plane only, like the primary
   surface (`client-game-Gfx_game.cpp.patch`, `client-game-Gfx_interface.cpp.patch`, `classic::MarkOpaqueOnly`).
@@ -392,18 +433,24 @@ in total but no block large enough (seen on map 190: 81 KB free, none of it more
   the TMainForm.cpp patch). The next one would take the room a window or a sprite needs. They load once graphics
   least recently drawn have been freed; meanwhile the ground shows its kept picture. People, effects and icons
   load as before.
-- **The map's loading queues drained faster**: the game loads one queued graphic of each layer on every fourth pass
-  of its loop. On the SE's one or two frames a second, a map just entered stayed black for half a minute. With 112
-  KB or more free, the host makes the same calls for up to 10 ticks on each poll, so the map, or a scroll's new
-  strip, fills in within seconds. From 48 KB, with map loads not held (below), it does so for the ground's tiles
-  only: they are small, and at one every fourth pass a walk into new ground showed black for many seconds.
+- **Map loading**: after input and socket dispatch, start queued graphics work for up to two ticks per pass. A single disk read can run longer. Give ground priority from 48 KiB free, then objects and other layers from 112 KiB. Keep three pack readers, one 32-entry index page per reader and 2 KiB of reusable compressed-bitmap storage. Larger requests use temporary storage.
+
+## Compact and PowerPC audio
+
+Both builds apply `patches/audio/` to staged copies. **[code]** `client/game/Configuration.cpp`, `Config::Config`, reads `setup.ini` before setting sound and music availability. The shared `low-resource/client-game-Configuration.cpp.patch` inserts independent, optional `Verity Settings` overrides between those steps. The normal path is preserved for absent keys. `platform-src-legacy-DirectMusic.cpp.patch` installs the local MIDI synthesizer instead of waiting for a SoundFont bank. The two PowerPC `Mixer` patches separate music from effects so buffering a song cannot delay an effect. `classic/tests/se_audio_test.cpp` covers both sample formats, playback, stream isolation and MIDI timing.
+
+The SE mixes 8-bit mono PCM at about 11 kHz. PowerPC keeps the stereo mixer and sends native big-endian signed 16-bit samples at 44.1 kHz in extended sound headers. The synthesizer reads MIDI formats 0 and 1, including tempo changes and RMID wrappers. It approximates instruments with four voices on the SE and sixteen on PowerPC, including noise percussion. It does not reproduce all General MIDI instruments or controllers.
+
+The Toolbox backend queues `bufferCmd` and `callBackCmd` in pairs. The interrupt callback releases only the completed buffer; decoding and mixing stay in the application loop. PowerPC uses a separate Sound Manager channel for music with up to 32 buffers of 8,192 frames (5.94 seconds at 44.1 kHz), filled incrementally. Stop and track changes discard queued music without cutting off effects; natural endings drain the last buffers. A stall longer than the buffered audio can still interrupt playback. The PowerPC callback descriptor remains valid until after channel disposal.
+
+**PowerPC character login.** **[code]** `Packetproces.cpp:214-218` calls `GfxController::LoadGameGraphics` (`Gfxprotection.cpp:567-613`) before the first loading frame. `audio/ppc/platform-src-legacy-Graphics.cpp.patch` services Sound Manager queues before each bitmap read, without dispatching input or socket callbacks. For opaque RGB555 bitmaps, `CopyRgb555` converts directly to native XRGB32 or RGB565. Transparent images, other formats and nonstandard expansion use the regular drawing path. `colour_blit_test.cpp` compares both outputs against the general conversion for every 16-bit input.
 
 ## Segments
 
 The 68000 build's code is about 2.5 MB, more than half an SE's memory. Retro68 puts code in CODE segments and
 loads one the first time something calls into it. `mac/segments.map` (the small-memory build's
 `--mac-segments`) gives the code that a phase or a dialog alone needs segments of its own: start-up (the form's
-construction, the configuration), sound (no sound backend on the SE yet), the title screens, shops and services,
+construction, the configuration), sound, the title screens, shops and services,
 social windows, boards and books, music boxes, the character panels, and the C++ library in two parts: its core
 (strings, exceptions, type info, trees, new and delete; 44 KB) and its streams, locales and file system paths
 (260 KB, plus Retro68's own locale segments), which only file loading and saving reach. Everything else stays in

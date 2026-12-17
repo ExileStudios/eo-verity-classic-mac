@@ -24,19 +24,26 @@ starts a comment. SimpleText or TeachText can edit it. Lines in the file win ove
 | --- | --- | --- | --- |
 | `baud` | 1 | the modem port's speed | `19200` |
 | `data` | 2 | the data folder, beside the app | `data` |
+| `sound` | | `on` or `off` for WAV effects and ambience (compact and PowerPC builds) | SE template: `off`; PowerPC: `on` |
+| `music` | | `on` or `off` for map and jukebox MIDI (compact and PowerPC builds) | SE template: `off`; PowerPC: `on` |
+| `low_resource` | | `on` for lighter rendering, `off` for normal rendering, `auto` for hardware detection. The compact build always uses it. | `auto` |
 | | 3 | close after this many milliseconds (unattended tests) | never |
-| `line` | 4 | empty: the modem port. `tcp:a.b.c.d:port`: the bridge's `--listen` over TCP. `direct:a.b.c.d:port`: the game server itself over TCP, no bridge. `direct`: the server named in the game's own `setup.ini` (as a dotted address: MacTCP has no name lookup here) | empty |
+| `line` | 4 | empty: the modem port. `tcp:host:port`: the bridge's `--listen` over TCP. `direct:host:port`: the game server over TCP, no bridge. `direct`: the host and port from the game's `setup.ini`. Each host can be a DNS name or IPv4 address. | empty |
 | `init` | 5 | the modem's set-up command | `ATZ` |
 | `dial` | 6 | the dial command: `ATDT` and a phone number, or `ATDT` and `host:port` for a WiFi modem. Empty: no modem (a cable) | empty |
 | `handshake` | 7 | `hardware` (the Mac sends only while the modem holds CTS up) or `none`. Empty: hardware when dialing above 9600 bps | empty |
 | `port` | | the serial port: its name in the system's list (`Internal Modem`), or its drivers' prefix (`A`: `.AIn` and `.AOut`, the modem port), or `list` to show the system's list of ports and their drivers in a message box when the game connects | found by the app |
+
+The two audio keys override `data:config:setup.ini` independently. Add them to an existing `Verity Settings` if missing, save as MacRoman with CR line breaks and restart. The settings file is not overwritten on an in-place SE install. Install the full audio-enabled set once before using app-only updates.
+
+For a slower colour Mac, try `low_resource = on` and restart. The launch notice confirms it is active. This keeps the original colour graphics and audio files. The PowerPC client allocates about 1 MiB of additional memory when music first plays. Normal windowed rendering uses 32-bit surfaces. If returning to the menu runs out of memory after an upgrade, quit the application and check its preferred size in Finder's Get Info: use 32,768 KiB on PowerPC.
 
 Without `port`, the app asks the Communications Resource Manager (Mac OS 8 and 9 on PowerPC) for the serial ports,
 and takes one named like an internal modem, else one named like a modem, else `.AIn` and `.AOut` (every 68k Mac's
 modem port). An iMac has no modem port of its own: its internal modem is in that list. The trace (test builds:
 `verity-trace.txt`) has every port found.
 
-The `line` value `tcpmodem:a.b.c.d:port` carries the modem's serial line over TCP instead (a modem server); the app
+The `line` value `tcpmodem:host:port` carries the modem's serial line over TCP instead (a modem server); the app
 dials through it as through the modem port. The tests use it with an emulated modem.
 
 ## 1. A modem that dials the bridge
@@ -130,17 +137,36 @@ carries every byte value, 0xFF included). A connection is let go when:
 
 ## 4. TCP straight to the server
 
-On Mac OS 9 (Open Transport, through its MacTCP interface) or a Mac with MacTCP and a network, the game can connect
-to the server itself, as on Windows: set `line` to `direct:` and the server's dotted address and port, for example
-`direct:203.0.113.5:8078`. No bridge and no link run; the game's bytes go over TCP unchanged. MacTCP takes a dotted
-address only: the app does no name lookup.
+On a Mac with MacTCP or Open Transport's MacTCP compatibility layer, set `line` in **Verity Settings** beside the application, then restart. Use the game server's native TCP port.
+
+```ini
+line = direct:game.example.org:8078
+```
+
+Replace the example with your own server. A dotted address such as `direct:203.0.113.5:8078` bypasses the resolver entirely. A name needs an IPv4 (A) answer, not just IPv6. Prefer a fully qualified name; use the ASCII form of international names.
+
+For dial-up, connect in Config PPP or Remote Access before playing. The game doesn't check PPP status, prompt to dial or manage the call. Opening MacTCP can still trigger automatic dialing if enabled in the system software.
+
+### System DNS
+
+- **System 6:** Open MacTCP, select PPP, then **More**. Under **Domain Name Server Information**, set a reachable default resolver. Leave `MacTCP DNR` in the System Folder. Restart after changing MacTCP.
+- **Mac OS 8 or 9:** In the TCP/IP control panel, use the DNS servers supplied by your connection or set **Name server addr.** explicitly. The MacTCP compatibility software must be installed.
+- **Private DNS (including Pi-hole):** The resolver must accept ordinary DNS from the Mac's PPP or LAN address, and the dial-in network must route to it. Configure the resolver's address in the control panel, not as the game server. A blocked reply of `0.0.0.0` is not a usable address.
+
+**Resolving server...** precedes the TCP connection. Only temporary lookup failures are retried, with backoff and a 120-second total limit. An unknown name or missing resolver fails without waiting out the limit. The 30-second TCP open deadline and direct-mode 30-second first-reply deadline start separately, after DNS. No game session is open during lookup.
 
 ## Slow lines (PPP at 2400 bps)
 
 MacTCP or Open Transport over PPP on a slow modem works with `tcp:` (the bridge, see LINK.md, "Over TCP end to end")
 and `direct:`. Over `direct:` the app's sends are asynchronous (the game never waits for the server's
 acknowledgement), and MacTCP aborts the connection only after 120 s without an acknowledgement. Behind a download
-that fills the 16 KB receive window, one comes after about 75 s at 2400 bps.
+that fills the colour build's 16 KB receive window, one comes after about 75 s at 2400 bps. The SE uses 4 KB.
+
+An Etheos log entry saying `hanging up on idle client` just after INIT means the server did not receive the connection confirmation before `HangupDelay` (10 seconds by default). This is separate from DNS, ping replies and how long you take to type. The compact client sends the confirmation before loading the login or account creation form.
+
+Low Resource Mode keeps the loading picture still and updates its text as each file type changes. After the server identifies missing files, the client waits 24 Mac ticks (about 400 ms) before requesting the first one. It checks the network between batches of interface graphics. A still picture does not mean the modem has disconnected. If the modem drops carrier, check Config PPP before retrying.
+
+In either mode, the bottom-left box shows `Progress: 1234/34339 bytes` once a map or PUB download starts. The count updates about once a second as data arrives and shows the final count for one second. Each PUB part has its own total. Files already on disk don't show a download counter.
 
 The game server has its own limit, which the client can't change. It pings every player and drops one that doesn't
 answer in time: EO Verity pings every 20 s and drops a player who has answered neither of the last two. A ping goes
