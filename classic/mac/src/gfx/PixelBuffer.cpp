@@ -1,11 +1,23 @@
 // verity::gfx::PixelBuffer for the classic Mac (shim/verity/gfx/PixelBuffer.h), in place of
-// platform/src/gfx/PixelBuffer.cpp: Verity's little-endian storage unchanged, plus the native 16-bit and mono storage.
+// platform/src/gfx/PixelBuffer.cpp: little-endian DIBs, native display pixels and mono planes.
 #include <verity/gfx/PixelBuffer.h>
 
 #include "MonoDither.h"
 
+#if defined(VERITY_MONO_SURFACES)
+#include <classic/MonoText.h>
+#endif
+
 #include <algorithm>
 #include <cstring>
+
+#if defined(VERITY_MONO_SURFACES)
+classic::MonoTextInk::MonoTextInk(std::uint32_t raw) : keyed(raw == 0)
+{
+    for (int y = 0; y < 4; ++y)
+        pattern[y] = MonoInkByte(raw, y);
+}
+#endif
 
 namespace verity::gfx {
 
@@ -78,6 +90,11 @@ std::uint32_t PixelBuffer::Get(int x, int y) const
     case 24:
         return static_cast<std::uint32_t>(p[0] | (p[1] << kBitsPerByte) | (p[2] << (2 * kBitsPerByte)));
     case 32:
+        if (format_.storage == PixelFormat::kNative32) {
+            std::uint32_t value;
+            std::memcpy(&value, p, sizeof value);
+            return value;
+        }
         return static_cast<std::uint32_t>(p[0]) | (static_cast<std::uint32_t>(p[1]) << kBitsPerByte) |
                (static_cast<std::uint32_t>(p[2]) << (2 * kBitsPerByte)) |
                (static_cast<std::uint32_t>(p[3]) << (3 * kBitsPerByte));
@@ -117,6 +134,10 @@ void PixelBuffer::Set(int x, int y, std::uint32_t value)
         std::memcpy(p, &word, sizeof word);
         return;
     }
+    if (format_.storage == PixelFormat::kNative32) {
+        std::memcpy(p, &value, sizeof value);
+        return;
+    }
     const int bytes = format_.BytesPerPixel();
     for (int i = 0; i < bytes; ++i)
         p[i] = static_cast<std::uint8_t>((value >> (kBitsPerByte * i)) & kByteMask);
@@ -154,9 +175,17 @@ void PixelBuffer::Fill(int left, int top, int right, int bottom, std::uint32_t v
         }
         return;
     }
-    for (int y = top; y < bottom; ++y)
-        for (int x = left; x < right; ++x)
-            Set(x, y, value);
+    // Use Set once for the surface's storage order, then double the completed span and copy that row.
+    const int bytes = format_.BytesPerPixel();
+    const int size = (right - left) * bytes;
+    if (!size)
+        return;
+    Set(left, top, value);
+    auto* first = Row(top) + left * bytes;
+    for (int done = bytes; done < size; done *= 2)
+        std::memcpy(first + done, first, std::min(size - done, done));
+    for (int y = top + 1; y < bottom; ++y)
+        std::memcpy(Row(y) + left * bytes, first, size);
 }
 
 std::uint8_t* PixelBuffer::LockRaw(int left, int top, int right, int bottom, int& pitch)

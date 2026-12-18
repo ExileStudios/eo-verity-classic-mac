@@ -1,0 +1,23 @@
+--- a/platform/src/legacy/TDxSoundInput.cpp
++++ b/platform/src/legacy/TDxSoundInput.cpp
+@@ -3,4 +3,5 @@
+ #include "Runtime.h"
+ 
++#include <classic/CompactInput.h>
+ #include <TDx_Input_Library_Install.H>
+ #include <TDx_Sound_Library_Install.H>
+@@ -19,5 +20,4 @@
+ constexpr HRESULT kDsInvalidCall = static_cast<HRESULT>(0x88780032U); // DSERR_INVALIDCALL
+ constexpr HRESULT kDiNotAcquired = static_cast<HRESULT>(0x8007000CU); // DIERR_NOTACQUIRED
+-constexpr BYTE kKeyDown = 0x80;
+ 
+ // The one sound device: its GUID as DirectSound reported the primary driver (all zeros).
+@@ -266,7 +266,5 @@
+         return false;
+     }
+-    const verity::legacy::Keyboard& keys = verity::legacy::Keyboard::Instance();
+-    for (int i = 0; i < TDIKeyboardState::kKeyCount; ++i)
+-        state->Keys[i] = keys.Down(i) ? kKeyDown : 0;
++    classic::Input().CopyTo(state->Keys);
+     ErrorValue = 0;
+     return true;

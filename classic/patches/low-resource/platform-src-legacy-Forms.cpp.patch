@@ -1,0 +1,17 @@
+--- a/platform/src/legacy/Forms.cpp
++++ b/platform/src/legacy/Forms.cpp
+@@ -12,4 +12,5 @@
+ 
+ #include <verity/host/Host.h>
++#include <classic/RenderBudget.h>
+ #include <verity/legacy/Loop.h>
+ #include <verity/net/Resume.h>
+@@ -479,4 +480,8 @@
+         RunGuarded(*this, [&] { verity::legacy::RunMessageHooks(); });
+         RunGuarded(*this, [&] { verity::net::resume::Session::Instance().RunPass(); });
++#if defined(VERITY_MONO_SURFACES)
++        if (classic::LowResource())
++            RunGuarded(*this, [] { classic::LoadPendingMapGraphics(); });
++#endif
+         std::uint64_t catch_up = known_up_to();
+         const bool typing_held = catch_up < std::min(host.InputKnownMs(), host.NowMs());

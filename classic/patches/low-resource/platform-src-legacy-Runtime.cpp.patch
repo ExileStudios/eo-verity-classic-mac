@@ -1,0 +1,14 @@
+--- a/platform/src/legacy/Runtime.cpp
++++ b/platform/src/legacy/Runtime.cpp
+@@ -3,4 +3,5 @@
+ #include <compat/BorlandRandom.h>
+ #include <verity/legacy/Loop.h>
++#include <classic/GameClock.h>
+ 
+ #include <algorithm>
+@@ -272,4 +273,5 @@
+ void RunOnTimerThreadSeed(const std::function<void()>& callback)
+ {
++    const ::classic::TimerTime timer(LastMultimediaTickMs());
+     static compat::borland::RandomState timer_thread; // a new thread's seed: lo = 1, hi = 0
+     compat::borland::SetThreadState(&timer_thread);

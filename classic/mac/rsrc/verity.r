@@ -38,8 +38,8 @@ resource 'SIZE' (-1) {
 #ifndef VERITY_EXIT_AFTER_MS
 #define VERITY_EXIT_AFTER_MS ""
 #endif
-/* The line: empty for the modem port, "tcp:a.b.c.d:port" for the bridge's --listen through MacTCP, or
- * "direct:a.b.c.d:port" for the server itself (no bridge). */
+/* The line: empty for the modem port, "tcp:host:port" for the bridge's --listen through MacTCP, or
+ * "direct:host:port" for the server itself (no bridge). */
 #ifndef VERITY_LINE
 #define VERITY_LINE ""
 #endif

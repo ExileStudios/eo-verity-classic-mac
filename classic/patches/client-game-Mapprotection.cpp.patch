@@ -1,0 +1,57 @@
+--- a/client/game/Mapprotection.cpp
++++ b/client/game/Mapprotection.cpp
+@@ -12,16 +12,15 @@
+ 
+ // An empty map with no view centre, no scrolling and no warp in progress.
+ MapController::MapController()
++    : height(0), width(0)
+ {
+     ClearMap();
+     path_finder = new PathFinder();
+     warp_pending = false;
+     loading_map = false;
+     trap_reveal_timer = 0;
+     tile_frame = 0;
+     has_animated_tiles = false;
+-    height = 0;
+-    width = 0;
+     center_x = 0;
+     center_y = 0;
+     cursor_x = 0;
+@@ -1260,24 +1259,18 @@
+ // Empties every tile layer and the doors, chests, tile specs, warps and signs.
+ void MapController::ClearMap()
+ {
+-    for (int i = 0; i <= 249; i++)
+-    {
+-        for (int j = 0; j <= 249; j++)
+-        {
+-            ground_tiles[i][j] = 0;
+-            walls[i][j] = 0;
+-            walls_next_row[i][j] = 0;
+-            objects[i][j] = 0;
+-            masks[i][j] = 0;
+-            top_tiles[i][j] = 0;
+-            overlay_tiles[i][j] = 0;
+-            blend_tiles[i][j] = 0;
+-            top_masks[i][j] = 0;
+-            blocked[i][j] = false;
+-            has_tile_spec[i][j] = false;
+-            minimap_mask[i][j] = 0;
+-        }
+-    }
++    ground_tiles.Clear();
++    walls.Clear();
++    walls_next_row.Clear();
++    objects.Clear();
++    masks.Clear();
++    top_tiles.Clear();
++    overlay_tiles.Clear();
++    blend_tiles.Clear();
++    top_masks.Clear();
++    blocked.Clear();
++    has_tile_spec.Clear();
++    minimap_mask.Clear();
+     ClearTileObjects();
+     ClearWarps();
+     ClearSigns();

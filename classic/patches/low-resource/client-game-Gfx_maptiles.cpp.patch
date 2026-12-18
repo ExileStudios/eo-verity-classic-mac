@@ -1,0 +1,33 @@
+--- a/client/game/Gfx_maptiles.cpp
++++ b/client/game/Gfx_maptiles.cpp
+@@ -5,4 +5,5 @@
+ #include "Gfx_bank.h"
+ #include "Gfx_tile.h"
++#include <classic/RenderBudget.h>
+ #pragma package(smart_init)
+ 
+@@ -131,4 +132,13 @@
+ bool TileGraphics::RequestGraphic(int graphic_id)
+ {
++    if (classic::LowResource())
++    {
++        last_index = classic::GraphicIndex(entries, graphic_id);
++        if (last_index >= 0)
++            return entries[last_index].is_loaded;
++        if (Application->Active || !MainForm->config->GetFullscreen())
++            QueueGraphic(graphic_id);
++        return false;
++    }
+     vector<TileWrapper>::iterator it;
+     bool is_loaded = false;
+@@ -151,4 +161,10 @@
+ TileWrapper TileGraphics::GetGraphic(int graphic_id)
+ {
++    if (classic::LowResource() && (unsigned)last_index < entries.size() &&
++        entries[last_index].graphic_id == graphic_id && entries[last_index].is_loaded)
++    {
++        entries[last_index].was_used = true;
++        return entries[last_index];
++    }
+     vector<TileWrapper>::iterator i;
+     for (i = entries.begin(); i != entries.end(); i++)

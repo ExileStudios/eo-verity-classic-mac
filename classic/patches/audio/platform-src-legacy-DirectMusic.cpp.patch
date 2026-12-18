@@ -1,0 +1,45 @@
+--- a/platform/src/legacy/DirectMusic.cpp
++++ b/platform/src/legacy/DirectMusic.cpp
+@@ -6,7 +6,11 @@
+ 
+ #include <verity/asset/Assets.h>
+ #include <verity/audio/Music.h>
+-#include <verity/audio/SoundFontSynth.h>
++#if defined(VERITY_MAC_AUDIO)
++#include <classic/MidiSynth.h>
++#else
++#include <verity/audio/SoundFontSynth.h>
++#endif
+ 
+ #include <compat/Paths.h>
+ 
+@@ -60,6 +64,21 @@ namespace {
+ 
+ constexpr HRESULT kClassNotRegistered = static_cast<HRESULT>(0x80040154U); // REGDB_E_CLASSNOTREG
+ 
++#if defined(VERITY_MAC_AUDIO)
++class MusicBank {
++public:
++    void Poll()
++    {
++        if (!attached_) {
++            verity::audio::Music::Instance().AttachSynthesizer(std::make_shared<verity::classic::MidiSynth>());
++            attached_ = true;
++        }
++    }
++
++private:
++    bool attached_ = false;
++};
++#else
+ // The synthesizer's bank (GeneralUser GS, cut to what the music plays: verity-soundfont). It is fetched when
+ // music first plays, so a player with music off never downloads it; until it is here the music keeps its timing in
+ // silence, and the synthesizer then joins the tune where it has got to (Music::AttachSynthesizer).
+@@ -134,6 +153,7 @@ private:
+     std::string path_;
+     std::shared_ptr<verity::audio::SoundFontSynthesizer> synthesizer_;
+ };
++#endif
+ 
+ MusicBank& Bank()
+ {

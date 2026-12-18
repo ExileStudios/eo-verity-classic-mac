@@ -34,14 +34,10 @@ bool ReleaseMapGraphics(bool ground);
 // The map graphics no frame drew in the last `idle` age passes or more (the least recently drawn; a graphic in the
 // game's draw range, on the screen or next to it, is drawn every pass and never idle): how many were freed.
 int PurgeIdleGraphics(int idle);
-// The map's loading queues drained `rounds` rounds of one per layer (GameMemory.cpp): how many graphics were loaded.
-int LoadQueuedGraphics(int rounds);
-// The same for the ground's tiles only (small), while memory is too short for the rest.
-int LoadQueuedGround(int rounds);
+bool LoadOneGraphic(bool include_objects);
 
-// A short line about the connection (the modem's CONNECT rate), drawn in a box at the window's bottom-left corner
-// over the game's picture for eight seconds.
-void ShowLineNotice(const std::string& text);
+// A connection notice at the window's bottom left. Zero seconds keeps it until replaced or cleared.
+void ShowLineNotice(const std::string& text, unsigned seconds = 8);
 
 // Test runs: the link handed the game bytes from the server (a script's "wait data" and "wait quiet").
 void ScriptNoteData();
@@ -65,6 +61,9 @@ public:
 
     std::uint64_t NowMs() override;
     void Sleep(std::uint32_t ms) override;
+#if defined(VERITY_MAC_AUDIO)
+    void PumpAudio();
+#endif
     std::vector<host::Event> PollEvents() override;
     void Present(const gfx::PixelBuffer& frame, const gfx::Rect& area) override;
     std::string ClipboardText() override;
@@ -76,6 +75,7 @@ public:
     void SetViewportOrigin(int x, int y);
 
 private:
+    void DrawLineNotice();
     struct Impl;
     Impl* impl_ = nullptr;
     Options options_;

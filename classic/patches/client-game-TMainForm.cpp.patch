@@ -1,15 +1,29 @@
 --- a/client/game/TMainForm.cpp
 +++ b/client/game/TMainForm.cpp
-@@ -2,6 +2,8 @@
+@@ -2,6 +2,9 @@
  #pragma hdrstop
  
  #include "Tmainform.h"
 +#include <classic/MapCull.h> // classic
 +#include <classic/MapLoads.h> // classic
++#include <classic/Menu.h>
  #include "Gfx_bank.h"
  #include "Gfx_effect.h"
  #include "Gfx_game.h"
-@@ -617,27 +619,41 @@
+@@ -614,30 +617,54 @@
+ void __fastcall TMainForm::Timer1Timer(TObject *Sender)
+ {
++    if (classic::LowResource() && animation->GetScreenMode() == ScreenMode_Menu)
++    {
++        if (display_width % 4 == 1 && animation->GetSubState() == MenuScreen_CharacterSelect &&
++            !animation->menu->is_loading_world)
++            players->LoadPendingGraphics();
++        if (display_width > 40)
++            draw_error_count = display_width = 0;
++        display_width++;
++        return;
++    }
+     if (display_width % 4 == 1)
      {
          players->LoadPendingGraphics();
          npcs->LoadPendingGraphics();
@@ -65,7 +79,41 @@
          gfx->icons->LoadPendingGraphic();
          gfx->effects->LoadPendingGraphic();
      }
-@@ -1027,6 +1043,7 @@
+@@ -680,5 +707,11 @@
+         animation->UpdateTimers();
+     // Every tenth tick: the animations, the controllers' timers and the mouse.
+-    if (!(timer_ticks % 10))
++    const bool menu_tick = classic::LowResource() && animation->GetScreenMode() == ScreenMode_Menu;
++    if (menu_tick && !(timer_ticks % 10))
++    {
++        mouse->HandleMove();
++        animation->menu->OnTimer();
++    }
++    else if (!(timer_ticks % 10))
+     {
+         animation->interface_controller->UpdateScreenEffects();
+@@ -750,5 +783,6 @@
+         if (animation->IsAnimating())
+             animation->UpdateIntroAndDelays();
+-        effects->RemoveFinished();
++        if (!menu_tick)
++            effects->RemoveFinished();
+     }
+     if (!(timer_ticks % 50))
+@@ -758,5 +792,6 @@
+         edits->TimerTick();
+         animation->interface_controller->OnTimer();
+-        map->AdvanceTileFrame();
++        if (!menu_tick)
++            map->AdvanceTileFrame();
+     }
+ }
+@@ -859,2 +894,4 @@
+     mouse->SetPosition(mouse_x, mouse_y);
++    if (animation->GetScreenMode() == ScreenMode_Menu)
++        mouse->HandleMove();
+ }
+@@ -1027,6 +1064,7 @@
                      map_request = map_request + MainForm->net_client->EncodeNumber(map->warp_session_id, 2);
                      net_client->SendPacket(AC_GET, OP_MAP, map_request);
                  }
@@ -73,7 +121,7 @@
                  flip_needed = true;
              }
              else if ((map->ConsumeCursorMoved() || npcs->ConsumeRedraw() || players->ConsumeRedraw() || redraw_needed ||
-@@ -1045,6 +1062,7 @@
+@@ -1045,6 +1083,7 @@
                      shake_offset = animation->interface_controller->shake_offset;
                  OffscreenSurface->Blt(&gfx->game->view_clip_rect, 0, 0, DDBLT_COLORFILL | DDBLT_WAIT,
                      gfx->game->view_fill_fx);
@@ -81,7 +129,7 @@
                  // The tiles around the centre; the rows run on to the bottom of the map.
                  int first_x = map->GetCenterX() - 28;
                  int last_x = map->GetCenterX() + 28;
-@@ -1056,7 +1074,11 @@
+@@ -1056,7 +1095,11 @@
                      first_y = 0;
                  if (map->GetWidth() < last_x)
                      last_x = map->GetWidth();
@@ -94,7 +142,7 @@
                  {
                      for (int j = first_x; j <= last_x; j++)
                      {
-@@ -1066,7 +1088,8 @@
+@@ -1066,7 +1109,8 @@
                              ground_x += shake_offset;
                          if (map->ground_tiles[j][i] >= 1)
                          {
@@ -104,7 +152,7 @@
                              {
                                  if (gfx->tiles->RequestGraphic(map->ground_tiles[j][i]))
                                  {
-@@ -1078,12 +1101,15 @@
+@@ -1078,12 +1122,15 @@
                                          MainForm->map->has_animated_tiles = true;
                                  }
                                  else
@@ -121,7 +169,7 @@
                  {
                      for (int k = first_y; k <= last_y; k++)
                      {
-@@ -1095,17 +1121,22 @@
+@@ -1095,17 +1142,22 @@
                                  shadow_x += shake_offset;
                              if (map->blend_tiles[m][k] >= 1)
                              {
@@ -145,7 +193,7 @@
                  // Row by row from the back: each tile's items, overlay, object, people, effects, masks and walls.
                  for (int n = first_y - 1; n <= last_y; n++)
                  {
-@@ -1170,7 +1201,8 @@
+@@ -1170,7 +1222,8 @@
                                                  if (map_item.amount > 99999)
                                                      item_graphic = 138;
                                              }
@@ -155,7 +203,7 @@
                                              {
                                                  if (gfx->items->RequestGraphic(item_graphic))
                                                  {
-@@ -1192,7 +1224,8 @@
+@@ -1192,7 +1245,8 @@
                              }
                              if (map->overlay_tiles[ii][n] >= 1)
                              {
@@ -165,7 +213,7 @@
                                  {
                                      if (gfx->tiles->RequestGraphic(map->overlay_tiles[ii][n]))
                                          gfx->game->BlitClipped(screen_x, screen_y - 32,
-@@ -1202,7 +1235,8 @@
+@@ -1202,7 +1256,8 @@
                              }
                              if (map->objects[ii][n] >= 1)
                              {
@@ -175,7 +223,7 @@
                                  {
                                      char draw_object = true;
                                      int object_spec = this->map->GetTileSpec(ii, n);
-@@ -1690,7 +1724,8 @@
+@@ -1690,7 +1745,8 @@
                              }
                              if (map->masks[ii][n] >= 1)
                              {
@@ -185,7 +233,7 @@
                                  {
                                      if (gfx->masks->RequestGraphic(map->masks[ii][n]))
                                      {
-@@ -1705,7 +1740,8 @@
+@@ -1705,7 +1761,8 @@
                              }
                              if (map->walls[ii][n] >= 1)
                              {
@@ -195,7 +243,7 @@
                                  {
                                      if (gfx->walls->RequestGraphic(map->walls[ii][n]))
                                      {
-@@ -1727,7 +1763,8 @@
+@@ -1727,7 +1784,8 @@
                          {
                              if (map->walls_next_row[ii][n + 1] >= 1)
                              {
@@ -205,7 +253,7 @@
                                  {
                                      if (gfx->walls->RequestGraphic(map->walls_next_row[ii][n + 1]))
                                      {
-@@ -1749,7 +1786,8 @@
+@@ -1749,7 +1807,8 @@
                          {
                              if (map->top_tiles[ii][n] >= 1)
                              {
@@ -215,7 +263,7 @@
                                  {
                                      if (gfx->tops->RequestGraphic(map->top_tiles[ii][n]))
                                          gfx->game->BlitClipped(screen_x, screen_y - 64,
-@@ -1770,7 +1808,8 @@
+@@ -1770,7 +1829,8 @@
                              top_mask_cell_x += shake_offset;
                          if (map->top_masks[kk][jj] >= 1)
                          {
@@ -225,7 +273,7 @@
                              {
                                  if (gfx->masks->RequestGraphic(map->top_masks[kk][jj]))
                                  {
-@@ -1792,6 +1831,7 @@
+@@ -1792,6 +1852,7 @@
                      if (net_client->GetPlayerId() == own_player.player_id)
                          gfx->sprites->DrawPlayer(own_player, true, shake_offset);
                  }
@@ -233,3 +281,18 @@
                  if (VerityAgeThisFrame())
                  {
                      gfx->tiles->AgeGraphics();
+@@ -3145,4 +3206,7 @@
+             gfx->sprites->DrawPreviewPlayers(1);
+         }
++    }
++    if (menu_screen && (redraw_menu || menu_paint.edits))
++    {
+         HDC menu_edit_dc;
+         if (edits->GetCount() >= 1 && OffscreenSurface->GetDC(&menu_edit_dc))
+@@ -3151,5 +3215,5 @@
+             {
+                 text_canvas->Handle = menu_edit_dc;
+-                edit_canvas->DrawEditBoxes(EditGroup_All);
++                edit_canvas->DrawEditBoxes(EditGroup_All, menu_paint.edits);
+                 text_canvas->Handle = 0;
+             }

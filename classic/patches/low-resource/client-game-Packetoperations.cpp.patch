@@ -1,0 +1,25 @@
+--- a/client/game/Packetoperations.cpp
++++ b/client/game/Packetoperations.cpp
+@@ -138,5 +138,22 @@
+     String packet = MainForm->net_client->EncodeNumber(character_id, 4);
+     if (packet.Length() >= 1)
++    {
++        if (classic::LowResource())
++        {
++            auto &menu = *MainForm->animation->menu;
++            menu.world_load = {};
++            menu.request_delay_ticks = 0;
++            menu.SetEnteringGame(false);
++            menu.SetMapNeeded(false);
++            menu.SetItemFileNeeded(false);
++            menu.SetNpcFileNeeded(false);
++            menu.SetSkillFileNeeded(false);
++            menu.SetClassFileNeeded(false);
++            menu.SetReservedFileNeeded(false);
++            menu.is_loading_world = true;
++            menu.loading_frame = 0;
++        }
+         MainForm->net_client->SendPacket(AC_REQUEST, OP_PLAY, packet);
++    }
+ }
+ 

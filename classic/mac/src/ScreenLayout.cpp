@@ -135,11 +135,38 @@ int BuildScreenLayout(ScreenPhase phase, const ::classic::PopupRect* popups, int
         // In the game the panel's own drawing (under the map's view) is the panel's pieces, not a window.
         if (phase == ScreenPhase::kGame && compact && popup.y >= 309)
             continue;
+        int covered_x = 0;
+        int covered_y = 0;
+        bool covered = false;
         bool shown = false;
-        for (int j = 0; j < base_count && !shown; ++j)
-            shown = Inside(popup, pieces[j]);
+        for (int j = base_count - 1; j >= 0; --j) {
+            const ScreenPiece& piece = pieces[j];
+            if (!Inside(popup, piece))
+                continue;
+            covered_x = popup.x - piece.src_x + piece.dst_x;
+            covered_y = popup.y - piece.src_y + piece.dst_y;
+            shown = true;
+            for (int k = j + 1; k < base_count; ++k) {
+                const ScreenPiece& above = pieces[k];
+                if (covered_x < above.dst_x + above.width && above.dst_x < covered_x + popup.w &&
+                    covered_y < above.dst_y + above.height && above.dst_y < covered_y + popup.h) {
+                    shown = false;
+                    break;
+                }
+            }
+            covered = !shown;
+            break;
+        }
         if (shown)
             continue;
+        if (covered) {
+            // Restore the covered window at the same coordinates, including the leading partial byte.
+            const int leading = covered_x & 7;
+            pieces[count++] = {static_cast<short>(popup.x - leading), popup.y,
+                               static_cast<short>(popup.w + leading), popup.h,
+                               static_cast<short>(covered_x - leading), static_cast<short>(covered_y)};
+            continue;
+        }
         // Where a piece already shows the window's top left corner, the window goes there, over what that piece
         // shows of it (no second copy of its corner beside the whole window); otherwise the frame's offset.
         int place_x = offset_x;

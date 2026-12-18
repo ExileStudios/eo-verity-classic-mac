@@ -1,0 +1,26 @@
+--- a/platform/src/legacy/Graphics.cpp
++++ b/platform/src/legacy/Graphics.cpp
+@@ -3,4 +3,6 @@
+ 
+ #include "Runtime.h"
++#include "MacHost.h"
++#include <classic/SurfaceBlend.h>
+ 
+ #include <verity/gfx/Blit.h>
+@@ -342,4 +344,6 @@
+ void __fastcall TBitmap::LoadFromResourceID(unsigned instance, int resource_id)
+ {
++    // The entire interface loads in one socket callback, without a host poll or a frame in between.
++    static_cast<verity::classic::MacHost&>(verity::host::Current()).PumpAudio();
+     // The game passes the HMODULE it keeps in an int (SEMANTICS.md #21): a module table number (Runtime.h).
+     const auto* module = verity::legacy::FindModule(instance);
+@@ -368,4 +372,9 @@
+     // own format; otherwise a plain copy converting the format (StretchBlt at 1:1).
+     const bool transparent = Transparent;
++    if (!transparent && verity::gfx::CurrentExpansion() == verity::gfx::Expansion::kReplicate &&
++        verity::gfx::CopyRgb555(*dest, x, y, *pixels_)) {
++        verity::legacy::Display::Instance().Invalidate();
++        return;
++    }
+     const std::uint32_t key = verity::gfx::FromColorRef(ToRgb(GetTransparentColor()), pixels_->format());
+     const verity::gfx::Rect area = verity::gfx::Intersect(

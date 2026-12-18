@@ -1,0 +1,28 @@
+--- a/client/game/Configuration.cpp
++++ b/client/game/Configuration.cpp
+@@ -3,4 +3,6 @@
+ 
+ #include "Configuration.h"
++#include "Settings.h"
++#include <classic/LowResource.h>
+ #include <io.h>
+ #include <TDx_Input_Library_Install.H>
+@@ -39,4 +41,11 @@
+     chat_log_path = "chatlog.txt";
+     LoadSettings();
++    const auto &settings = verity::classic::LineSettings();
++    const auto endpoint = settings.EndpointHost();
++    if (!endpoint.empty())
++        host = endpoint.c_str();
++#if defined(VERITY_MAC_AUDIO)
++    settings.ApplyAudio(sound_enabled, music_enabled);
++#endif
+     music_available = music_enabled;
+     sound_available = sound_enabled;
+@@ -575,5 +584,5 @@
+ char Config::GetShowShadows()
+ {
+-    return show_shadows;
++    return !classic::LowResource() && show_shadows;
+ }
+ 

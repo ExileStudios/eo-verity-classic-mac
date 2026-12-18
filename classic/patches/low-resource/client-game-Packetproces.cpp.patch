@@ -1,0 +1,37 @@
+--- a/client/game/Packetproces.cpp
++++ b/client/game/Packetproces.cpp
+@@ -201,5 +201,13 @@
+                 }
+                 ParseWelcomeCharacter(packet.SubString(42, packet.Length() - 41));
+-                MainForm->animation->StartReplyTimeout();
++                if (classic::LowResource())
++                {
++                    auto &menu = *MainForm->animation->menu;
++                    menu.world_load = {};
++                    menu.SetEnteringGame(true);
++                    menu.StartRequestDelay();
++                }
++                else
++                    MainForm->animation->StartReplyTimeout();
+                 MainForm->animation->menu->first_slot_login_hover = false;
+                 MainForm->animation->menu->second_slot_login_hover = false;
+@@ -215,9 +223,15 @@
+                 MainForm->animation->menu->loading_frame = 0;
+                 MainForm->animation->menu->loading_tip = random(9);
+-                MainForm->gfx->CreateGameGraphics();
+-                MainForm->gfx->LoadGameGraphics();
++                if (!classic::LowResource())
++                {
++                    MainForm->gfx->CreateGameGraphics();
++                    MainForm->gfx->LoadGameGraphics();
++                }
+                 MainForm->animation->interface_controller->gold_drop_warning_pending = true;
+-                MainForm->animation->social->LoadIgnoreList();
+-                MainForm->animation->social->LoadFriendList();
++                if (!classic::LowResource())
++                {
++                    MainForm->animation->social->LoadIgnoreList();
++                    MainForm->animation->social->LoadFriendList();
++                }
+             }
+             if (welcome_reply == WelcomeReply_EnterGame)

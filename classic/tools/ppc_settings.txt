@@ -1,0 +1,13 @@
+# Uncomment and edit one line for your connection.
+# Direct to an EO Verity server (DNS name or IPv4 and native TCP port):
+# line = direct:game.example.org:8078
+# Or connect to an EO bridge (its TCP listen port):
+# line = tcp:192.0.2.1:47400
+# If neither line is set, the app defaults to serial.
+
+# Audio: change on to off, save and restart VerityClassic.
+sound = on
+music = on
+
+# Set to on for lighter rendering, off for normal rendering, or auto.
+low_resource = auto

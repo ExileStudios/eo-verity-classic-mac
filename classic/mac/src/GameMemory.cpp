@@ -65,44 +65,31 @@ int PurgeIdleGraphics(int idle)
     return count;
 }
 
-// The map's loading queues, drained for up to `budget_ticks`: the game loads one queued graphic of each layer on
-// every fourth pass of its loop, which on the SE's one or two frames a second left a newly entered map black for half
-// a minute. The same calls, more of them per frame: `rounds` rounds of one each (the caller keeps the time). Returns
-// how many were loaded.
-int LoadQueuedGraphics(int rounds)
+// Give the host a chance to service input and sockets between individual disk reads.
+bool LoadOneGraphic(bool include_objects)
 {
     if (!InGame())
-        return 0;
+        return false;
     GfxController* gfx = MainForm->gfx;
-    auto pending = [gfx] {
-        return gfx->tiles->pending_count + gfx->objects->pending_count + gfx->walls->pending_count +
-               gfx->masks->pending_count + gfx->tops->pending_count + gfx->blends->pending_count +
-               gfx->items->pending_count;
-    };
-    const int before = pending();
-    for (int round = 0; round < rounds && pending() > 0; ++round) {
+    if (gfx->tiles->pending_count)
         gfx->tiles->LoadPendingGraphic();
+    else if (!include_objects)
+        return false;
+    else if (gfx->objects->pending_count)
         gfx->objects->LoadPendingGraphic();
+    else if (gfx->walls->pending_count)
         gfx->walls->LoadPendingGraphic();
-        gfx->masks->LoadPendingGraphic();
-        gfx->tops->LoadPendingGraphic();
-        gfx->blends->LoadPendingGraphic();
+    else if (gfx->items->pending_count)
         gfx->items->LoadPendingGraphics();
-    }
-    return before - pending();
-}
-
-// The same for the ground's tiles only, small (a 64 x 32 tile is about 600 bytes): loaded while memory is too short
-// for the rest, so ground a walk uncovers fills in within a frame or two, not one tile every fourth pass.
-int LoadQueuedGround(int rounds)
-{
-    if (!InGame())
-        return 0;
-    TileGraphics* tiles = MainForm->gfx->tiles;
-    const int before = tiles->pending_count;
-    for (int round = 0; round < rounds && tiles->pending_count > 0; ++round)
-        tiles->LoadPendingGraphic();
-    return before - tiles->pending_count;
+    else if (gfx->masks->pending_count)
+        gfx->masks->LoadPendingGraphic();
+    else if (gfx->tops->pending_count)
+        gfx->tops->LoadPendingGraphic();
+    else if (gfx->blends->pending_count)
+        gfx->blends->LoadPendingGraphic();
+    else
+        return false;
+    return true;
 }
 
 // The last resort: the map's graphics, as the game lets them go at every change of map (Ctrl_interface.cpp's warp, the

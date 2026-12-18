@@ -1,16 +1,22 @@
 EO VERITY CLASSIC MAC - THE 800K DISK SET
 
-This set puts the game on a Mac SE, Plus or Classic with a hard disk (System 6 or later, 4 MB of memory). It needs
-about 11 MB of the hard disk.
+1. Open Verity Installer directly from disk 1. Select a new or existing
+   Verity folder on the hard drive, not the data folder.
+2. Insert each requested disk from this set. Do not mix older disks.
+   If interrupted, start again at disk 1.
+3. Open Verity Settings beside the installed application with TeachText.
+   For MacPPP, use line = direct:SERVER_HOST:GAME_PORT with the actual
+   server name or IPv4 address and TCP port. Connect PPP before playing.
+   For names, set the default DNS server in MacTCP under More.
+4. Open VerityClassic on the hard drive.
 
-1. Make a new folder on the hard disk, for example "EO Verity".
-2. Insert each disk of the set in turn ("Verity 1 of N", "Verity 2 of N", ...), open it, select everything on it
-   (File > Select All), and drag it into that folder. No two disks hold the same name, so nothing is replaced.
-3. When every disk is copied, open "Verity Installer" in the folder. It puts the app together from its parts and
-   moves the data into a folder named "data". It says "Done" when it has finished; press Return to quit it.
-4. You can throw away "Verity Installer" and this READ ME. Open "VerityClassic" to play.
+The full set includes sound effects, map music and jukebox songs.
+Both options are off on a fresh SE installation. To enable them,
+edit or add these lines in Verity Settings, save and restart the game:
 
-The game reaches its server through a modem or a cable to a PC running the bridge. Before playing, open
-"Verity Settings" in the folder (TeachText or SimpleText), put the bridge's phone number or WiFi modem address in
-the "dial" line, and check the modem's speed in the "baud" line. Keep it beside VerityClassic. The READ ME that came
-with the set says more.
+sound = on
+music = on
+
+Change either value to off to disable it. Music uses extra CPU time.
+The installer keeps existing settings and downloaded maps and PUBs.
+After installing the full set, use app-only disks for code updates.

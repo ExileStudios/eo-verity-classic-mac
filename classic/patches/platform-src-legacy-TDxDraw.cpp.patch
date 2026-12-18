@@ -1,16 +1,17 @@
 --- a/platform/src/legacy/TDxDraw.cpp
 +++ b/platform/src/legacy/TDxDraw.cpp
-@@ -3,6 +3,9 @@
+@@ -3,6 +3,10 @@
  
  #include "Runtime.h"
  
 +#include <classic/OpaqueSurfaces.h> // classic
 +#include <classic/ScreenLayout.h>   // classic
 +#include <classic/MapCull.h>       // classic
++#include <classic/Menu.h>
  #include <compat/Paths.h>
  #include <verity/gfx/Blit.h>
  #include <verity/gfx/Convert.h>
-@@ -224,6 +227,7 @@
+@@ -224,6 +228,7 @@
  {
      if (Created)
          Destroy();
@@ -18,7 +19,7 @@
  }
  
  bool TDx_DrawSurface::Fail(HRESULT error)
-@@ -245,13 +249,14 @@
+@@ -245,13 +250,14 @@
      if (primary_) {
          const int width = draw->IsFullscreen() ? kFullscreenWidth : verity::legacy::kDesktopWidth;
          const int height = draw->IsFullscreen() ? kFullscreenHeight : verity::legacy::kDesktopHeight;
@@ -35,7 +36,7 @@
      } else {
          if ((surface_desc->Flags & (DDSD_WIDTH | DDSD_HEIGHT)) != (DDSD_WIDTH | DDSD_HEIGHT) ||
              surface_desc->Width == 0 || surface_desc->Height == 0)
-@@ -263,8 +268,16 @@
+@@ -263,8 +269,16 @@
                                      static_cast<std::uint64_t>(format.BytesPerPixel());
          if (surface_desc->Width > kMaxSurfaceSide || surface_desc->Height > kMaxSurfaceSide || bytes > kMaxSurfaceBytes)
              return Fail(DDERR_OUTOFMEMORY);
@@ -54,7 +55,7 @@
      }
      color_key_set_ = false;
      locked_ = false;
-@@ -401,6 +414,12 @@
+@@ -401,6 +415,12 @@
      if (!verity::gfx::Contains(*source->buffer_, from) || dx + from.Width() > buffer_->width() ||
          dy + from.Height() > buffer_->height())
          return Fail(DDERR_INVALIDRECT);
@@ -67,7 +68,7 @@
      std::optional<verity::gfx::ColorKey> key;
      if (flags & DDBLTFAST_SRCCOLORKEY) {
          key = source->SourceKey();
-@@ -408,6 +427,11 @@
+@@ -408,6 +428,11 @@
              return Fail(DDERR_NOCOLORKEY);
      }
      verity::gfx::Copy(*buffer_, static_cast<int>(dx), static_cast<int>(dy), *source->buffer_, from, key);
@@ -79,7 +80,7 @@
      Touched();
      ErrorValue = DD_OK;
      return true;
-@@ -444,6 +468,12 @@
+@@ -444,6 +469,16 @@
      const Rect from = ToRect(source_rect, *source->buffer_);
      if (!verity::gfx::Contains(*source->buffer_, from))
          return Fail(DDERR_INVALIDRECT);
@@ -89,10 +90,14 @@
 +        ErrorValue = DD_OK;
 +        return true;
 +    }
++    const auto& rows = classic::ChangedMenuRows();
++    if (primary_ && clipper_ && !rows.Empty() && from.top == 0 && from.Height() == kFullscreenHeight &&
++        to.Height() == from.Height() && !(flags & DDBLT_DDFX))
++        clip = verity::gfx::Intersect(clip, Rect{to.left, to.top + rows.top, to.right, to.top + rows.bottom});
      verity::gfx::StretchOptions options;
      if ((flags & DDBLT_DDFX) && fx) {
          options.mirror_left_right = (fx->FX & DDBLTFX_MIRRORLEFTRIGHT) != 0;
-@@ -486,7 +516,11 @@
+@@ -486,7 +521,11 @@
          return Fail(DDERR_INVALIDRECT);
      GetSurfaceDesc(surface_desc);
      DDSURFACEDESC2& raw = *surface_desc->Internal_DDSURFACEDESC2_Ptr;
@@ -105,7 +110,7 @@
      locked_ = true;
      ErrorValue = DD_OK;
      return true;
-@@ -496,6 +530,7 @@
+@@ -496,6 +535,7 @@
  {
      if (!Created || !locked_)
          return Fail(DDERR_NOTLOCKED);

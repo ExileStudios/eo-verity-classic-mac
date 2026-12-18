@@ -16,7 +16,10 @@
 #include <Resources.h>
 #include <Sound.h>
 
+#include <classic/GameClock.h>
+#include <classic/LowResource.h>
 #include <compat/Paths.h>
+#include <compat/SysUtils.h>
 
 #include <verity/text/FontLibrary.h>
 
@@ -36,7 +39,26 @@ extern "C" void SysErrorCaught(); // the asm below
 extern "C" void VerityReserveTake(long bytes); // src/MacMalloc.c
 #endif
 
+namespace classic {
+GameClock game_clock;
+}
+
 namespace {
+
+// Retro68's gettimeofday advances about 10 ms per 60 Hz tick, then jumps at each whole second.
+void LocalClock(int& year, int& month, int& day, int& hour, int& minute, int& second, int& millisecond)
+{
+    const auto time = classic::game_clock.Read(verity::host::Current());
+    DateTimeRec date;
+    SecondsToDate(time.seconds, &date);
+    year = date.year;
+    month = date.month;
+    day = date.day;
+    hour = date.hour;
+    minute = date.minute;
+    second = date.second;
+    millisecond = time.milliseconds;
+}
 
 // The faces the asset step took from GDI (SEMANTICS.md #18), inside the data folder.
 constexpr const char* kFontFolder = "verity/fonts";
@@ -91,6 +113,30 @@ void RestoreSystemError();
 
 #if defined(VERITY_TRACE)
 namespace {
+#if !defined(__powerpc__) && !defined(__ppc__)
+struct StartupHeap {
+    long bytes;
+    long headroom;
+    long free;
+};
+
+StartupHeap ReadStartupHeap()
+{
+    const THz zone = LMGetApplZone();
+    const auto end = reinterpret_cast<std::intptr_t>(zone->bkLim);
+    return {end - reinterpret_cast<std::intptr_t>(zone), reinterpret_cast<std::intptr_t>(LMGetApplLimit()) - end,
+            zone->zcbFree};
+}
+
+void TraceStartupHeap(const char* stage, const StartupHeap& heap)
+{
+    char text[120];
+    std::snprintf(text, sizeof text, "heap %s: %ld bytes, %ld free, %ld below application limit", stage, heap.bytes,
+                  heap.free, heap.headroom);
+    verity::classic::Trace(text);
+}
+#endif
+
 // Test runs: the heap's state when a request fails, before std::bad_alloc unwinds anything. A heap with nothing
 // left has no room for the trace's own strings either: a reserve made at start-up is let go first, after the heap
 // is measured.
@@ -250,6 +296,9 @@ extern "C" void* __wrap_calloc(std::size_t count, std::size_t size)
 
 int main(int, char**)
 {
+#if defined(VERITY_TRACE) && !defined(__powerpc__) && !defined(__ppc__)
+    const StartupHeap initial_heap = ReadStartupHeap();
+#endif
 #if !defined(__powerpc__) && !defined(__ppc__)
     // A 68000 Mac gives an application 8 KB of stack; C++ exception unwinding alone takes several KB. 32 KB, taken
     // from the heap's end before it grows (on the SE, start-up stopped with "stack collision with heap" with 8).
@@ -257,6 +306,9 @@ int main(int, char**)
 #endif
     // The whole partition for the heap, and master pointers for the handles the Toolbox makes.
     MaxApplZone();
+#if defined(VERITY_TRACE) && !defined(__powerpc__) && !defined(__ppc__)
+    const StartupHeap expanded_heap = ReadStartupHeap();
+#endif
     for (int i = 0; i < 16; ++i)
         MoreMasters();
 #if defined(VERITY_POOLED_MALLOC)
@@ -274,6 +326,8 @@ int main(int, char**)
     // can't run the program says why (MacSystem.h).
     verity::classic::GuardUnimplementedTraps();
 #if defined(VERITY_TRACE) && !defined(__powerpc__) && !defined(__ppc__)
+    TraceStartupHeap("on entry", initial_heap);
+    TraceStartupHeap("after MaxApplZone", expanded_heap);
     CatchSystemErrors();
 #endif
     if (const std::string unmet = verity::classic::RequirementsUnmet(); !unmet.empty())
@@ -289,7 +343,15 @@ int main(int, char**)
     if (!host.ok())
         verity::classic::StopWithAlert("EO Verity could not open its window (" + host.error() + ").");
     verity::host::SetCurrent(&host);
+    classic::game_clock.start_seconds = LMGetTime();
     verity::classic::Trace("verity: window, " + FreeMemory());
+    if (::classic::LowResource()) {
+        verity::classic::Trace("verity: low resource mode");
+        if (!settings.exit_after_ms)
+            host.ShowMessage("Low Resource Mode",
+                             "EO Verity will use a highly optimized network and rendering loop on this Mac. "
+                             "Some visual effects are reduced.");
+    }
 
     if (!verity::classic::EnterDataFolder(settings.data_folder)) {
         host.ShowMessage("Endless Online", "The game data folder \"" + settings.data_folder +
@@ -309,7 +371,9 @@ int main(int, char**)
     verity::classic::Trace("verity: " + std::to_string(fonts) + " fonts, " + FreeMemory());
 
     char command_line[] = "";
+    Sysutils::SetLocalClock(LocalClock);
     const int result = WinMain(nullptr, nullptr, command_line, SW_SHOWNORMAL);
+    Sysutils::SetLocalClock(nullptr);
     verity::classic::Trace("verity: exit " + std::to_string(result) + " after " +
                            std::to_string(host.frames_presented()) + " frames");
 #if defined(VERITY_TRACE)

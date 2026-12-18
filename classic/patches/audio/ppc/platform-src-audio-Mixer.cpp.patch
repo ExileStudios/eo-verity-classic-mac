@@ -1,0 +1,21 @@
+--- a/platform/src/audio/Mixer.cpp
++++ b/platform/src/audio/Mixer.cpp
+@@ -171,12 +171,13 @@
+ 
+-void Mixer::Render(std::span<std::int16_t> out)
++void Mixer::Render(std::span<std::int16_t> out, Bus bus)
+ {
+     std::lock_guard lock(mutex_);
+     scratch_.assign(out.size(), 0.0F);
+-    for (const auto& voice : voices_)
+-        voice->MixInto(scratch_, kOutputRate);
+-    if (music_ && music_gain_ == 1.0F) {
++    if (bus != Bus::Music)
++        for (const auto& voice : voices_)
++            voice->MixInto(scratch_, kOutputRate);
++    if (bus != Bus::Effects && music_ && music_gain_ == 1.0F) {
+         music_->MixInto(scratch_, kOutputRate);
+-    } else if (music_) {
++    } else if (bus != Bus::Effects && music_) {
+         music_scratch_.assign(out.size(), 0.0F);
+         music_->MixInto(music_scratch_, kOutputRate);

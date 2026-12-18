@@ -2,6 +2,25 @@
 
 EO Verity Classic Mac's version is the `VERSION` file in this folder. The CI's disk images carry it in their names.
 
+## Unreleased
+
+- Map and PUB downloads show bytes received and total bytes in the connection status box. The count updates once a second and starts over for each file or part.
+- Low Resource Mode shows the first loading frame when you select a character. It requests missing files after 400 ms instead of waiting for the animation and loads the interface in batches between network polls.
+- Fixed periodic pauses while walking and attacks that stopped after a few swings with Control or Command held. Both rendering modes use the same corrected clock.
+- Macintosh SE: the installer now ejects the last floppy after copying it, before assembling the app on the hard drive.
+- PowerPC: reduce the pause before "Loading Game" and keep music buffered while the interface graphics load.
+- Macintosh SE: title, login, account creation and character selection reuse the previous frame. Typing, hovering and blinking the caret update individual controls. The compact client spends less time polling keys, drawing text and catching up after a slow frame. Install the app-only update; no new assets are needed.
+- Normal windowed mode keeps its 32-bit colours and no longer tints white sprites and skill bars yellow. PowerPC now requests 32 MiB instead of 24 MiB to leave room for rebuilding the menu at logout. The minimum remains 16 MiB.
+- Macintosh SE: confirm the connection before loading a form so a slow disk cannot hold up the server handshake. Opening Login from the title now reuses the artwork already on screen.
+- PowerPC: fixed a Low Resource Mode crash at "Loading Game" after character selection. The app-only update is enough.
+- Control or Command now registers by itself, without a second key or mouse event. The title shows the configured TCP hostname instead of the `setup.ini` placeholder.
+- PowerPC buffers music separately from short sound effects to cover slow frames and loading. Colour drawing skips unchanged screen rows and avoids scaling same-size copies.
+- Colour builds accept `low_resource = on`, `off`, or `auto` in `Verity Settings`. `on` keeps colour but uses lighter 16-bit drawing even in windowed mode.
+- `Verity Settings` now accepts DNS names as well as IPv4 addresses for TCP connections. The Mac's configured DNS resolver gets its own two-minute lookup budget before connecting.
+- Low Resource Mode selects lighter drawing and network handling at launch on slower or memory-constrained Macs. The compact client always uses it; a Mac in standard mode sees no prompt.
+- Full SE disks can seed missing large maps and PUBs for dial-up. Set `VERITY_SE_PRELOAD=off` to omit them. Use `--app-only` for smaller upgrades that leave game data and settings alone.
+- The PowerPC and compact builds play WAV effects and MIDI via Sound Manager. Set `sound` and `music` in `Verity Settings`. Full SE sets now include audio; app-only disks leave it installed.
+
 ## 0.1.2
 
 Fixes for an iMac G3 and a Macintosh SE on PPP, found by a tester on real hardware.

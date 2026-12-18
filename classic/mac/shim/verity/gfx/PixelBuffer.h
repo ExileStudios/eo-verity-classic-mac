@@ -3,9 +3,8 @@
 // stored (PixelFormat::storage), so the display's surfaces can be kept in the Mac's own way:
 //
 // - kLittleEndian: as Verity stores every format (the DIB's byte order). Bitmaps loaded from the game's files keep it.
-// - kNative16: 16-bit pixels in the processor's byte order. The faithful build's display format. Verity's game code
-//   reads and writes locked surfaces as 16-bit words (client/game/Gfx_alpha.cpp, two pixels at a time as an int);
-//   on a big-endian Mac that is only right when the words are stored big-endian (classic/docs/UPSTREAM.md).
+// - kNative16 and kNative32: display pixels in the processor's byte order. [code] Gfx_alpha.cpp, ExtBlts::AlphaBlt
+//   and HalfBlendBlt, read locked surfaces as native words, including the 0x00RRGGBB mask in windowed mode.
 // - kMono: two bits a pixel, an ink plane (1 = black, as QuickDraw draws) and an opaque plane (the pixel is not the
 //   colour key, black 0x0000, which is every key the game sets). The small-memory build's display format: its
 //   surfaces take an eighth of the memory, and the screen is a copy of the ink plane. Get and Set still speak 16-bit
@@ -23,7 +22,7 @@
 namespace verity::gfx {
 
 struct PixelFormat {
-    enum Storage : std::uint8_t { kLittleEndian = 0, kNative16 = 1, kMono = 2 };
+    enum Storage : std::uint8_t { kLittleEndian = 0, kNative16 = 1, kMono = 2, kNative32 = 3 };
 
     int bits_per_pixel = 0;
     std::uint32_t red_mask = 0;
@@ -42,7 +41,7 @@ inline constexpr PixelFormat kFormatRgb565{16, 0xF800U, 0x07E0U, 0x001FU, PixelF
 #endif
 inline constexpr PixelFormat kFormatRgb555{16, 0x7C00U, 0x03E0U, 0x001FU};
 inline constexpr PixelFormat kFormatBgr24{24, 0xFF0000U, 0x00FF00U, 0x0000FFU};
-inline constexpr PixelFormat kFormatXrgb32{32, 0xFF0000U, 0x00FF00U, 0x0000FFU};
+inline constexpr PixelFormat kFormatXrgb32{32, 0xFF0000U, 0x00FF00U, 0x0000FFU, PixelFormat::kNative32};
 
 class PixelBuffer {
 public:
@@ -91,9 +90,7 @@ public:
         return opaque_only_ ? mono_bytes_.data() + plane_bytes_ : InkRow(y) + plane_bytes_;
     }
 
-    // A locked area as 16-bit 565 pixels in the processor's byte order (TDx_DrawSurface::Lock): for a mono buffer a
-    // copy of the area, written back (dithered) by UnlockRaw; for others the buffer's own rows. Returns the first
-    // pixel; `pitch` gets the bytes a row.
+    // Lock exposes the display's native pixels. Mono surfaces lend a 565 copy, dithered back by UnlockRaw.
     std::uint8_t* LockRaw(int left, int top, int right, int bottom, int& pitch);
     void UnlockRaw();
 

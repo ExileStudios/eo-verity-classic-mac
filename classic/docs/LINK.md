@@ -55,5 +55,5 @@ link with HELLO, then OPEN; the bridge connects to the one server it was started
 CLOSED either way ends the game connection. An empty DATA frame carries nothing for the game: the bridge sends one
 to ask a silent Mac for an ACK.
 
-The same frames run over a TCP connection in place of the serial line (the Line setting `tcp:a.b.c.d:port`,
+The same frames run over a TCP connection in place of the serial line (the Line setting `tcp:host:port`,
 through MacTCP), for Macs and emulators whose serial port cannot reach the bridge.

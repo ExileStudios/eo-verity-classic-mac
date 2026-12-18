@@ -20,8 +20,7 @@ if(NOT VERITY_FORM_SOURCE)
     message(FATAL_ERROR "VERITY_FORM_SOURCE: the form's code from verity-clientdev dfm2cpp (build.sh makes it)")
 endif()
 
-# The small-memory build (the SE and other 4 MB Macs; the 68000 target's default): the deviations that make the
-# client fit, listed in docs/DEVIATIONS.md. The 68020 and PowerPC builds leave it off and stay the faithful build.
+# The compact build's storage layout is fixed. Colour targets select the low-resource loop at launch.
 if(CMAKE_SYSTEM_NAME MATCHES Retro68)
     set(VERITY_CPU "68000" CACHE STRING "68000 or 68020")
 endif()
@@ -33,15 +32,28 @@ endif()
 option(VERITY_SMALL_MEMORY "Fit a 4 MB Mac: the classic/patches and the small-memory backend" ${_small_default})
 
 # The game units the build compiles: Verity's client/game and client/adapt, copied into the build folder; in the
-# small-memory build, with classic/patches applied to the copy. Each patch is named for the file it changes
+# small-memory build, with classic/patches applied before the shared low-resource hooks. Each patch names its file
 # (client-game-Mapprotection.h.patch) and listed in docs/DEVIATIONS.md. A patch that no longer applies exactly (an
 # upstream sync changed its file) stops the configure: refresh it and its DEVIATIONS.md entry.
 set(GAME_ROOT "${CMAKE_BINARY_DIR}/verity")
 set(STAGE_ROOT "${CMAKE_BINARY_DIR}/verity-patched")
 file(REMOVE_RECURSE "${STAGE_ROOT}")
 set(PATCHED_FILES "")
+file(GLOB RESOURCE_PATCHES "${CLASSIC_ROOT}/patches/low-resource/*.patch")
 if(VERITY_SMALL_MEMORY)
     file(GLOB CLASSIC_PATCHES "${CLASSIC_ROOT}/patches/*.patch")
+endif()
+if(VERITY_SMALL_MEMORY OR CMAKE_SYSTEM_NAME STREQUAL RetroPPC)
+    set(VERITY_MAC_AUDIO ON)
+    file(GLOB AUDIO_PATCHES "${CLASSIC_ROOT}/patches/audio/*.patch")
+    list(APPEND CLASSIC_PATCHES ${AUDIO_PATCHES})
+    if(NOT VERITY_SMALL_MEMORY)
+        file(GLOB PPC_AUDIO_PATCHES "${CLASSIC_ROOT}/patches/audio/ppc/*.patch")
+        list(APPEND CLASSIC_PATCHES ${PPC_AUDIO_PATCHES})
+    endif()
+endif()
+list(APPEND CLASSIC_PATCHES ${RESOURCE_PATCHES})
+if(CLASSIC_PATCHES)
     foreach(patch_file ${CLASSIC_PATCHES})
         file(STRINGS "${patch_file}" targets REGEX "^\\+\\+\\+ b/")
         foreach(target ${targets})
@@ -54,8 +66,7 @@ if(VERITY_SMALL_MEMORY)
         execute_process(COMMAND patch -p1 --fuzz=0 --forward --no-backup-if-mismatch -d "${STAGE_ROOT}"
                 -i "${patch_file}" RESULT_VARIABLE patch_result OUTPUT_VARIABLE patch_output ERROR_VARIABLE patch_output)
         if(NOT patch_result EQUAL 0)
-            get_filename_component(patch_name "${patch_file}" NAME)
-            message(FATAL_ERROR "classic/patches/${patch_name} no longer applies to Verity's code (an upstream change?). "
+            message(FATAL_ERROR "${patch_file} no longer applies to Verity's code (an upstream change?). "
                 "Refresh the patch and its entry in classic/docs/DEVIATIONS.md.\n${patch_output}")
         endif()
     endforeach()
@@ -120,11 +131,13 @@ set(BACKEND_SOURCES
     src/MacFiles.cpp
     src/MacSystem.cpp
     src/LinkTransport.cpp
+    src/MacDns.c
     src/MacTcp.c
     src/Settings.cpp
     src/PosixStubs.c
     src/LibraryFixes.cpp
     src/MapPrefetch.cpp
+    src/WorldLoad.cpp
     src/gfx/PixelBuffer.cpp
     src/gfx/RelocatableBytes.cpp
     src/gfx/Blit.cpp
@@ -132,11 +145,23 @@ set(BACKEND_SOURCES
     src/text/FontLibrary.cpp
     src/link/eo_link.c
     src/link/mac_serial.c)
+if(VERITY_MAC_AUDIO)
+    foreach(unit SoundFontSynth DlsSoundFont GeneralUserVoicing)
+        list(REMOVE_ITEM PLATFORM_SOURCES "${VERITY_ROOT}/platform/src/audio/${unit}.cpp")
+    endforeach()
+    list(APPEND BACKEND_SOURCES src/audio/MacAudio.cpp src/audio/MidiSynth.cpp)
+endif()
 if(VERITY_SMALL_MEMORY)
-    # Bitmaps as 1-bit planes (the Graphics.cpp patch), from the SE data pack where there is one.
-    list(APPEND BACKEND_SOURCES src/gfx/MonoBitmap.cpp src/Segments.cpp)
+    list(REMOVE_ITEM PLATFORM_SOURCES "${VERITY_ROOT}/platform/src/audio/Mixer.cpp")
+    list(APPEND BACKEND_SOURCES src/gfx/MonoBitmap.cpp src/Segments.cpp src/audio/MonoMixer.cpp src/Menu.cpp)
+    if(CMAKE_SYSTEM_NAME MATCHES Retro68)
+        # GCC 16's m68k postreload pass crashes on a post-incrementing mixer store.
+        set_property(SOURCE src/audio/MonoMixer.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-auto-inc-dec)
+    endif()
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL RetroPPC)
+    set_property(SOURCE "${GAME_ROOT}/platform/src/legacy/Graphics.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
     # libstdc++'s locale facet ids, as strong data (src/LibraryIds.c).
     list(APPEND BACKEND_SOURCES src/LibraryIds.c)
     set_source_files_properties(src/LibraryIds.c PROPERTIES COMPILE_OPTIONS "-fno-zero-initialized-in-bss")
@@ -149,7 +174,13 @@ if(VERITY_SMALL_MEMORY)
     set(VERITY_PARTITION_KB 3584 CACHE STRING "The SIZE resource's preferred partition, KB")
     set(VERITY_MINIMUM_KB 3328 CACHE STRING "The SIZE resource's minimum partition, KB")
 else()
-    set(VERITY_PARTITION_KB 24576 CACHE STRING "The SIZE resource's preferred partition, KB")
+    # Logout creates the menu surfaces before freeing game graphics. Allow for their overlap and PPC audio.
+    if(CMAKE_SYSTEM_NAME STREQUAL RetroPPC)
+        set(_preferred_kb 32768)
+    else()
+        set(_preferred_kb 24576)
+    endif()
+    set(VERITY_PARTITION_KB ${_preferred_kb} CACHE STRING "The SIZE resource's preferred partition, KB")
     set(VERITY_MINIMUM_KB 16384 CACHE STRING "The SIZE resource's minimum partition, KB")
 endif()
 # Test runs: the settings resource's items (src/Settings.h), and the start-up trace on the screen.
@@ -207,6 +238,12 @@ if(VERITY_NO_RTTI)
     target_compile_options(VerityClassic PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>)
 endif()
 target_include_directories(VerityClassic BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shim")
+if(VERITY_MAC_AUDIO)
+    target_compile_definitions(VerityClassic PRIVATE VERITY_MAC_AUDIO)
+    target_include_directories(VerityClassic PRIVATE "${STAGE_ROOT}/platform/include")
+endif()
+set_property(SOURCE "${GAME_ROOT}/client/game/Configuration.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES
+    "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_include_directories(VerityClassic PRIVATE
     "${GAME_ROOT}/client/game"
     "${GAME_ROOT}/client/adapt"
@@ -253,13 +290,14 @@ endif()
 # small-memory build lets the map's graphics go when the heap runs low (src/GameMemory.cpp): both game units. The
 # map's ground is kept between passes on those screens (src/GroundCache.cpp).
 target_sources(VerityClassic PRIVATE src/ScreenLayout.cpp src/ScreenPhase.cpp src/GameMemory.cpp src/GroundCache.cpp)
-set_source_files_properties(src/ScreenPhase.cpp src/GameMemory.cpp PROPERTIES COMPILE_OPTIONS
+set_source_files_properties(src/ScreenPhase.cpp src/GameMemory.cpp src/Menu.cpp src/WorldLoad.cpp
+    PROPERTIES COMPILE_OPTIONS
     "-include;${VERITY_ROOT}/compat/core/vcl/legacy_prelude.h;-DVERITY_LEGACY_STDIO")
 
 # open, stat, fstat and unlink from src/MacFiles.cpp in place of Retro68's (open asks for write access to every file;
 # stat, fstat and unlink always fail). The program links its own copy of Retro68's system calls (libretrocrt's
-# syscalls.c.obj) with those four renamed out of the way, so the C library's calls reach MacFiles.cpp's; being an object, not an
-# archive member, it is always linked, and the toolchain's own copy never is. (The linker's --wrap does this on the
+# syscalls.c.obj) with those four renamed out of the way. Being an object, not an archive member, it is always
+# linked, and the toolchain's own copy never is. (The linker's --wrap does this on the
 # 68000 but not on PowerPC, whose calls go to the code symbols, ._open_r and the rest.)
 if(CMAKE_SYSTEM_NAME MATCHES Retro68 OR CMAKE_SYSTEM_NAME MATCHES RetroPPC)
     set(SYSCALLS_FOLDER "${CMAKE_CURRENT_BINARY_DIR}/retro68-syscalls")
@@ -309,11 +347,10 @@ if(CMAKE_SYSTEM_NAME MATCHES Retro68)
     endif()
 endif()
 
-# The 800K disk set's installer (installer/Installer.c, classic/tools/se_diskset.py): joins the app's parts and moves
-# the data folders into place on the hard disk. Plain C on the 68000, Retro68's console window for its messages.
+# The 800K disk set's installer must not load code from disk 1 after ejecting it.
 if(VERITY_SMALL_MEMORY AND CMAKE_SYSTEM_NAME MATCHES Retro68)
-    add_application(VerityInstaller installer/Installer.c CONSOLE CREATOR "EOVI")
+    add_application(VerityInstaller installer/Installer.c CREATOR "EOVI")
     target_compile_options(VerityInstaller PRIVATE -std=gnu99 -Os -Wall -Wno-multichar -ffunction-sections -fdata-sections
         -m${VERITY_CPU})
-    target_link_options(VerityInstaller PRIVATE -Wl,--gc-sections -m${VERITY_CPU})
+    target_link_options(VerityInstaller PRIVATE -Wl,--gc-sections,--mac-single -m${VERITY_CPU})
 endif()

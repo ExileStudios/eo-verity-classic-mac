@@ -1,0 +1,33 @@
+--- a/client/game/Gfx_alpha.cpp
++++ b/client/game/Gfx_alpha.cpp
+@@ -3,4 +3,6 @@
+ 
+ #include "Gfx_alpha.h"
++#include <classic/LowResource.h>
++#include <classic/SurfaceBlend.h>
+ #include <TDx_Draw_Library_Install.H>
+ #include <TDx_Input_Library_Install.H>
+@@ -94,4 +96,11 @@
+     Windows::TRect *source_rect, int alpha)
+ {
++    if (classic::LowResource() && pixel_format == 565)
++    {
++        if (dest_surface->Created && source_surface->Created)
++            verity::gfx::Blend565(dest_surface->pixels(), dest_x, dest_y, source_surface->pixels(),
++                {source_rect->left, source_rect->top, source_rect->right, source_rect->bottom}, alpha);
++        return 0;
++    }
+     TDDSurfaceDesc *source_desc;
+     TDDSurfaceDesc *dest_desc;
+@@ -422,4 +431,11 @@
+     Windows::TRect *source_rect)
+ {
++    if (classic::LowResource() && pixel_format == 565)
++    {
++        if (dest_surface->Created && source_surface->Created)
++            verity::gfx::Blend565(dest_surface->pixels(), dest_x, dest_y, source_surface->pixels(),
++                {source_rect->left, source_rect->top, source_rect->right, source_rect->bottom});
++        return 0;
++    }
+     TDDSurfaceDesc *source_desc;
+     TDDSurfaceDesc *dest_desc;

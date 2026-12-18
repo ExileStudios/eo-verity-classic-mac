@@ -1,0 +1,9 @@
+--- a/client/game/Gfx_edits.h
++++ b/client/game/Gfx_edits.h
+@@ -12,5 +12,5 @@
+     EditCanvas();
+     ~EditCanvas();
+-    void DrawEditBoxes(int screen_id);
++    void DrawEditBoxes(int screen_id, unsigned draw_mask = ~0U);
+ };
+ 

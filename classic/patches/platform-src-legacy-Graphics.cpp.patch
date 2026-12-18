@@ -9,17 +9,54 @@
  
  #include <algorithm>
  #include <cmath>
-@@ -152,7 +154,8 @@
+@@ -87,4 +89,9 @@
+ void FillSpan(PixelBuffer& buffer, int left, int right, int y, ColorRef color)
+ {
++    if (buffer.mono()) {
++        if (left < right && y >= 0 && y < buffer.height())
++            buffer.Fill(left, y, right, y + 1, verity::gfx::FromColorRef(color, buffer.format()));
++        return;
++    }
+     for (int x = left; x < right; ++x)
+         PutPixel(buffer, x, y, color);
+@@ -152,14 +159,22 @@
      if (Brush->Style == bsSolid)
          for (int row = 0; row < height; ++row)
              FillSpan(*buffer, x, x + width, y + row, ToRgb(Brush->Color));
 -    const ColorRef ink = ToRgb(Font->Color);
 +    // classic: on a 1-bit surface, text that would not show is drawn in the other colour (classic/MonoText.h).
 +    const ColorRef ink = classic::ContrastInk(*buffer, x, y, width, height, ToRgb(Font->Color));
++    const classic::MonoTextInk mono_ink(verity::gfx::FromColorRef(ink, buffer->format()));
      int pen = x;
      for (const char c : bytes) {
          const verity::text::Glyph& glyph = face->Get(static_cast<unsigned char>(c));
-@@ -347,6 +350,12 @@
++        if (buffer->mono()) {
++            classic::DrawGlyph(*buffer, pen + glyph.left, y, glyph, mono_ink,
++                               [&](int px, int py, std::uint8_t alpha) { BlendPixel(*buffer, px, py, ink, alpha); });
++            pen += glyph.advance;
++            continue;
++        }
+         for (int row = 0; row < glyph.height; ++row)
+             for (int column = 0; column < glyph.width; ++column)
+                 BlendPixel(*buffer, pen + glyph.left + column, y + row, ink,
+                            glyph.coverage[static_cast<std::size_t>(row * glyph.width + column)]);
+         pen += glyph.advance;
+     }
+     if (Font->Style.Contains(fsUnderline)) {
+@@ -245,4 +260,12 @@
+     const int width = x2 - x1;
+     const int height = y2 - y1;
++    if (buffer->mono() && x3 == 4 && y3 == 4 && width >= 4 && height >= 4) {
++        classic::DrawEditFrame(*buffer, x1, y1, x2, y2, Brush->Style == bsSolid,
++                               verity::gfx::FromColorRef(ToRgb(Brush->Color), buffer->format()),
++                               Pen->Style != psClear,
++                               verity::gfx::FromColorRef(ToRgb(Pen->Color), buffer->format()));
++        verity::legacy::Display::Instance().Invalidate();
++        return;
++    }
+     const std::vector<std::uint8_t> shape = verity::gfx::RoundRectShape(width, height, x3, y3);
+     const ColorRef brush = ToRgb(Brush->Color);
+@@ -347,6 +370,12 @@
      std::vector<std::uint8_t> fetched;
      if (module && resource_id >= 0 && resource_id <= 0xFFFF)
          data = module->FindBitmap(static_cast<std::uint16_t>(resource_id), fetched);
@@ -32,7 +69,7 @@
      verity::res::DibImage image;
      if (data.empty() || verity::res::ParsePackedDib(data, image) != verity::res::DibError::None)
          throw EResNotFound("Resource " + IntToStr(resource_id) + " not found");
-@@ -371,6 +380,15 @@
+@@ -371,6 +400,15 @@
      const verity::gfx::Rect area = verity::gfx::Intersect(
          verity::gfx::Rect{x, y, x + pixels_->width(), y + pixels_->height()}, verity::gfx::Bounds(*dest));
      const bool same = dest->format() == pixels_->format();
